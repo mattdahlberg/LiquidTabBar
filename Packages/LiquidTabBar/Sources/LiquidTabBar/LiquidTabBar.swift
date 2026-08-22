@@ -12,6 +12,10 @@ public struct LiquidTabBar: View {
     var glass: Glass
     var activeHighlight: Color
     let state: LiquidNavState
+    /// Called when the single visible icon is tapped while collapsed —
+    /// there's only ever one cell showing then (the active tab itself), so
+    /// any tap on it unambiguously means "take me back to the full bar."
+    var onCollapsedTap: (() -> Void)?
 
     /// When the current touch-down began — `nil` between touches. Used to
     /// hand-time the "long press" part of `cellDragGesture`.
@@ -65,7 +69,8 @@ public struct LiquidTabBar: View {
         tint: Color = .white,
         glass: Glass = .regular,
         activeHighlight: Color = Color.white.opacity(0.12),
-        state: LiquidNavState = .expanded
+        state: LiquidNavState = .expanded,
+        onCollapsedTap: (() -> Void)? = nil
     ) {
         self._selection = selection
         self.items = items
@@ -73,26 +78,40 @@ public struct LiquidTabBar: View {
         self.glass = glass
         self.activeHighlight = activeHighlight
         self.state = state
+        self.onCollapsedTap = onCollapsedTap
         self._committedSelection = State(initialValue: selection.wrappedValue)
     }
 
     private var isCompact: Bool { state != .expanded }
 
     /// Collapsed state uses equal horizontal/vertical padding so the single
-    /// remaining (Home) cell hugs into a square frame instead of a wide rect —
-    /// required for the corner radius below to resolve to a true circle rather
-    /// than a short stadium.
-    private var horizontalPadding: CGFloat { state == .collapsed ? 9 : 18 }
-    private var verticalPadding: CGFloat { state == .collapsed ? 9 : 12 }
+    /// remaining (Home) cell hugs into a square frame instead of a wide rect.
+    /// The 5pt value is chosen so the pre-scale frame (40 + 2*5 = 50) exactly
+    /// matches `LiquidComposeButton`'s own pre-scale diameter (20pt icon + 2*15pt
+    /// padding = 50), so after the shared 0.86 collapse scale both circles land
+    /// on the same 43pt diameter.
+    private var horizontalPadding: CGFloat { state == .collapsed ? 5 : 18 }
+    private var verticalPadding: CGFloat { state == .collapsed ? 5 : 12 }
 
     /// `.concentric` computes each corner's radius relative to the enclosing
     /// container's actual corner curvature (matching how system sheets and
     /// popovers hug the screen's physical corners) — not an arbitrary pill.
-    /// At the bar's ~40pt height this radius still clamps to a full stadium
-    /// on typical devices, and to a true circle once the frame goes square
-    /// in the collapsed state, since neither can exceed half the frame size.
-    private var barShape: ConcentricRectangle {
-        ConcentricRectangle(corners: .concentric, isUniform: true)
+    /// That reads correctly in the simulator, but real hardware testing
+    /// showed it losing the radius mid-animation on *both* ends: the
+    /// collapsed (single-icon) case settled into a visibly rectangular shape
+    /// instead of a circle, and the wide expanded/compact stadium showed its
+    /// bottom corners chamfered/beveled instead of smoothly rounded while
+    /// animating between states. The Liquid Glass material's own corner
+    /// rendering doesn't reliably keep pace with `.concentric`'s dynamic,
+    /// container-relative radius while the frame itself is also animating.
+    /// `Capsule()`/`Circle()` have no such ambiguity — their radius is purely
+    /// a function of the view's own frame, with no external reference to
+    /// recompute — so both states use one explicitly instead of trusting
+    /// `.concentric` to resolve correctly on its own mid-transition.
+    private var barShape: AnyShape {
+        state == .collapsed
+            ? AnyShape(Circle())
+            : AnyShape(Capsule())
     }
 
     /// Every cell (not just the active one) is sized to this — a real tab
@@ -104,9 +123,10 @@ public struct LiquidTabBar: View {
     }
 
     /// Indices actually laid out in the `HStack` right now — mirrors the
-    /// `ForEach` filter below (all cells, except only Home once collapsed).
+    /// `ForEach` filter below (all cells, except only the active one once
+    /// collapsed — whichever tab that happens to be, not always Home).
     private var visibleIndices: [Int] {
-        items.indices.filter { $0 == 0 || state != .collapsed }
+        items.indices.filter { $0 == selection || state != .collapsed }
     }
 
     /// Each cell's frame relative to the `HStack`'s own top-left — computed
@@ -153,9 +173,21 @@ public struct LiquidTabBar: View {
     public var body: some View {
         HStack(spacing: cellSpacing) {
             ForEach(Array(items.enumerated()), id: \.offset) { index, item in
-                if index == 0 || state != .collapsed {
+                if index == selection || state != .collapsed {
                     cell(index: index, item: item)
-                        .transition(.scale(scale: 0.4).combined(with: .opacity))
+                        .transition(
+                            // Reappearing (e.g. re-expanding) still eases in
+                            // with a scale+fade — but disappearing icons, at
+                            // the exact moment compact flips to collapsed,
+                            // used to share that same fade-out timing and
+                            // read as a distracting lingering trail. Removal
+                            // gets its own near-zero-duration animation so
+                            // they vanish immediately instead.
+                            .asymmetric(
+                                insertion: .scale(scale: 0.4).combined(with: .opacity),
+                                removal: .opacity.animation(.linear(duration: 0.01))
+                            )
+                        )
                 }
             }
         }
@@ -286,6 +318,10 @@ public struct LiquidTabBar: View {
         let isDragHovering = isLongPressActive && isActive
         return Button {
             guard !suppressNextTap else { return }
+            if state == .collapsed {
+                onCollapsedTap?()
+                return
+            }
             withAnimation(.spring(response: 0.18, dampingFraction: 0.82)) {
                 selection = index
                 committedSelection = index
@@ -297,7 +333,8 @@ public struct LiquidTabBar: View {
                 isVisuallySelected: isVisuallySelected,
                 isDragHovering: isDragHovering,
                 tint: tint,
-                allowsPopAnimation: state != .collapsed
+                allowsPopAnimation: state != .collapsed,
+                useCompactBadge: state != .expanded
             )
                 .frame(width: cellSize.width, height: cellSize.height)
                 .contentShape(Rectangle())
@@ -309,15 +346,14 @@ public struct LiquidTabBar: View {
 
 extension LiquidTabBar {
     /// The bar's actual on-screen corner radius at a given state, after its
-    /// own `.scaleEffect` — every state's height is small enough that
-    /// `.concentric` clamps this to a full stadium (or a true circle, once
-    /// square), so this is just half of the (possibly scaled-down) height,
-    /// matching what genuinely gets rendered. `LiquidTabBarOverlay` uses
-    /// this to *derive* the correct margin for real concentricity at each
-    /// state, rather than a separately hand-picked constant per state.
+    /// own `.scaleEffect` — `Capsule()`/`Circle()` both clamp their radius to
+    /// half of the (possibly scaled-down) height at these dimensions, so this
+    /// is just that, matching what genuinely gets rendered. `LiquidTabBarOverlay`
+    /// uses this to *derive* the correct edge margin at each state, rather
+    /// than a separately hand-picked constant per state.
     static func effectiveCornerRadius(for state: LiquidNavState) -> CGFloat {
         let cellHeight: CGFloat = 40
-        let verticalPadding: CGFloat = state == .collapsed ? 9 : 12
+        let verticalPadding: CGFloat = state == .collapsed ? 5 : 12
         let scale: CGFloat = state == .expanded ? 1 : 0.86
         return (cellHeight + 2 * verticalPadding) / 2 * scale
     }
@@ -357,25 +393,21 @@ public struct LiquidComposeButton: View {
     }
 }
 
-/// Hosts the floating bar/FAB over `content`. Takes `navState` as an explicit
-/// value rather than reading `coordinator.state` reactively: a `@Published`
-/// change on the coordinator reliably reached `LiquidScrollView` (confirmed
-/// by instrumentation — `state` progressed expanded → compact → collapsed on
-/// every scroll update, same `ObjectIdentifier` throughout) but never caused
-/// this view to re-render, via `@StateObject` *or* `@ObservedObject`, inside
-/// a `ViewModifier` *or* a plain `View`. Driving a real `@State` in the host
-/// view (through `LiquidScrollCoordinator.onStateChange`) and passing that
-/// down explicitly sidesteps whatever that reactivity gap is.
+/// Hosts the floating bar/FAB over `content`. Takes `navState` as a plain
+/// value parameter, owned as `@State` by the host view and passed straight
+/// through — the same pattern the bar's own drag gesture already relies on
+/// elsewhere in this file, and the one that reliably re-renders.
 private struct LiquidTabBarOverlay<Content: View>: View {
-    let coordinator: LiquidScrollCoordinator
     let navState: LiquidNavState
     let content: Content
     @Binding var selection: Int
     let items: [LiquidTabItem]
+    var onScrollOffsetChange: (@Sendable (CGFloat) -> Void)?
     var tint: Color
     var glass: Glass
     var showCompose: Bool
     var onCompose: (() -> Void)?
+    var onCollapsedTap: (() -> Void)?
 
     /// Calibrated once from the expanded state's own hand-tuned 20pt
     /// margin: referenceConcentricRadius = 20 (that margin) + 32 (the
@@ -405,18 +437,28 @@ private struct LiquidTabBarOverlay<Content: View>: View {
     /// Wrapping `content` in a `GeometryReader` to get this same value instead
     /// broke hit-testing for every bar/FAB button except the first — the
     /// overlays rendered in the right visual place but stopped receiving
-    /// touches there — so this sidesteps GeometryReader entirely for what is
-    /// otherwise just a per-device constant.
-    private var bottomSafeAreaInset: CGFloat {
+    /// touches there. Reading `UIApplication.shared` live from inside `body`
+    /// (recomputed on every render) turned out to be worse: it wedged
+    /// SwiftUI's own update graph, silently freezing this view's rendering
+    /// against any further `navState` changes for the rest of the session —
+    /// confirmed by bisection, and consistent with `AttributeGraph: cycle
+    /// detected` appearing in the console the instant this property was read
+    /// from `body`. Capturing it once into `@State`, off the render path,
+    /// avoids both problems — it's a per-device constant in practice anyway.
+    @State private var bottomInset: CGFloat = 0
+
+    private func readBottomSafeAreaInset() -> CGFloat {
         UIApplication.shared.connectedScenes
             .compactMap { ($0 as? UIWindowScene)?.keyWindow }
             .first?.safeAreaInsets.bottom ?? 0
     }
 
     var body: some View {
-        let bottomInset = bottomSafeAreaInset
         content
-            .environmentObject(coordinator)
+            .environment(\.liquidScrollOffsetHandler, onScrollOffsetChange)
+            .onAppear {
+                bottomInset = readBottomSafeAreaInset()
+            }
             .overlay(alignment: .bottom) {
                 HStack(spacing: 0) {
                     if navState != .collapsed {
@@ -427,7 +469,8 @@ private struct LiquidTabBarOverlay<Content: View>: View {
                         items: items,
                         tint: tint,
                         glass: glass,
-                        state: navState
+                        state: navState,
+                        onCollapsedTap: onCollapsedTap
                     )
                     Spacer(minLength: 0)
                 }
@@ -454,34 +497,40 @@ public extension View {
     /// in the bottom-leading corner and the FAB drops to the bottom-trailing
     /// corner — both at the same margin the iOS dock uses from the screen edges.
     ///
-    /// - Parameter coordinator: own this with `@StateObject` in your root view.
-    /// - Parameter navState: a plain `@State` in that same root view, kept in
-    ///   sync by setting `coordinator.onStateChange = { navState = $0 }` once
-    ///   (e.g. in `.onAppear`). See the type's doc comment for why this
-    ///   indirection exists instead of reading `coordinator.state` directly.
+    /// - Parameter navState: a plain `@State` in your root view — flip it in
+    ///   response to `onScrollOffsetChange`.
+    /// - Parameter onScrollOffsetChange: called with the vertical scroll
+    ///   offset reported by any `LiquidScrollView` inside `content`; turn
+    ///   this into a `LiquidNavState` and write it back to `navState`.
     /// - Parameter glass: the real system `Glass` configuration (`.regular`/`.clear`,
     ///   `.tint(_:)`, `.interactive()`) applied to the bar's material.
     /// - Parameter showCompose: whether the compose FAB is currently visible (e.g. only on Home).
+    /// - Parameter onCollapsedTap: called when the collapsed bar's single
+    ///   (active-tab) icon is tapped — use it to flip `navState` back to
+    ///   `.expanded` and reset whatever scroll-accumulation drove it to
+    ///   `.collapsed`, so the cycle can happen again.
     func liquidTabBar(
         selection: Binding<Int>,
         items: [LiquidTabItem],
-        coordinator: LiquidScrollCoordinator,
         navState: LiquidNavState,
+        onScrollOffsetChange: (@Sendable (CGFloat) -> Void)? = nil,
         tint: Color = .white,
         glass: Glass = .regular,
         showCompose: Bool = true,
+        onCollapsedTap: (() -> Void)? = nil,
         onCompose: (() -> Void)? = nil
     ) -> some View {
         LiquidTabBarOverlay(
-            coordinator: coordinator,
             navState: navState,
             content: self,
             selection: selection,
             items: items,
+            onScrollOffsetChange: onScrollOffsetChange,
             tint: tint,
             glass: glass,
             showCompose: showCompose,
-            onCompose: onCompose
+            onCompose: onCompose,
+            onCollapsedTap: onCollapsedTap
         )
     }
 }

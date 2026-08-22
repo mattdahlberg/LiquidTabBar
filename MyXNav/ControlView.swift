@@ -9,9 +9,30 @@ import LiquidTabBar
 /// Coordinates tab selection and hosts the floating `LiquidTabBar` over the
 /// active tab's scrollable content.
 struct ControlView: View {
-    @StateObject private var navCoordinator = LiquidScrollCoordinator()
     @State private var navState: LiquidNavState = .expanded
     @State private var selectedTab = 0
+
+    /// Raw scroll-offset accumulation, turned into `navState` by
+    /// `handleScrollOffset(_:)` below — owned directly as `@State` on this
+    /// view, with no intermediate class or `EnvironmentObject`.
+    @State private var scrollAccumulator: CGFloat = 0
+    @State private var lastScrollOffset: CGFloat = 0
+    /// Set by `expandAndReset()` so the *next* scroll callback resyncs
+    /// `lastScrollOffset` to wherever the feed actually is, instead of
+    /// computing a delta against a stale value — the feed itself is still
+    /// scrolled deep down when the user taps the collapsed icon, so naively
+    /// resetting `lastScrollOffset` to 0 would make that next callback see
+    /// a huge bogus delta and re-collapse immediately.
+    @State private var pendingScrollResync = false
+
+    private let topThreshold: CGFloat = 4
+    private let upwardResetThreshold: CGFloat = 10
+    private let compactDistance: CGFloat = 36
+    /// Widened from 160 to 220 so the scaled-down compact state (the bar
+    /// still showing all icons, just smaller) has a longer scroll-distance
+    /// window before flipping to fully collapsed — more scrolling has to
+    /// happen while compact, which reads as that state simply lasting longer.
+    private let collapseDistance: CGFloat = 220
 
     private let glass: Glass = .regular
 
@@ -47,17 +68,68 @@ struct ControlView: View {
         .liquidTabBar(
             selection: $selectedTab,
             items: tabs,
-            coordinator: navCoordinator,
             navState: navState,
+            onScrollOffsetChange: { offsetY in
+                handleScrollOffset(offsetY)
+            },
             glass: glass,
-            showCompose: selectedTab == 0
+            showCompose: selectedTab == 0,
+            onCollapsedTap: expandAndReset
         ) {
             // Compose/post action — wire up when the mockup defines the flow.
         }
-        .onAppear {
-            navCoordinator.onStateChange = { newState in
-                navState = newState
+    }
+
+    private func expandAndReset() {
+        pendingScrollResync = true
+        scrollAccumulator = 0
+        withAnimation(.spring(response: 0.3, dampingFraction: 0.8)) {
+            navState = .expanded
+        }
+    }
+
+    private func handleScrollOffset(_ offsetY: CGFloat) {
+        if pendingScrollResync {
+            lastScrollOffset = offsetY
+            pendingScrollResync = false
+            return
+        }
+
+        let delta = offsetY - lastScrollOffset
+        lastScrollOffset = offsetY
+
+        // While fully collapsed, any upward motion at all — even a slow,
+        // small-delta drag that would never cross `upwardResetThreshold` —
+        // should snap straight back to expanded, rather than requiring a
+        // decisive upward flick before it registers.
+        if navState == .collapsed, delta < 0 {
+            scrollAccumulator = 0
+            withAnimation(.spring(response: 0.3, dampingFraction: 0.8)) {
+                navState = .expanded
             }
+            return
+        }
+
+        if offsetY <= topThreshold {
+            scrollAccumulator = 0
+        } else if delta > 0 {
+            scrollAccumulator += delta
+        } else if delta < -upwardResetThreshold {
+            scrollAccumulator = 0
+        }
+
+        let newState: LiquidNavState
+        if scrollAccumulator > collapseDistance {
+            newState = .collapsed
+        } else if scrollAccumulator > compactDistance {
+            newState = .compact
+        } else {
+            newState = .expanded
+        }
+
+        guard newState != navState else { return }
+        withAnimation(.spring(response: 0.3, dampingFraction: 0.8)) {
+            navState = newState
         }
     }
 }

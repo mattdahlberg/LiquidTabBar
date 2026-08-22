@@ -94,6 +94,11 @@ struct LiquidIconView: View {
     /// rule) — collapsed shows only Home, permanently active, so there's
     /// never a real "becomes active" transition to animate there anyway.
     var allowsPopAnimation: Bool = true
+    /// True outside `.expanded` — a numbered badge shrinks to illegible at
+    /// the compact/collapsed icon size, so those two states fall back to the
+    /// same plain dot `hasNotification` already uses, and only the full
+    /// `.expanded` bar shows the real count.
+    var useCompactBadge: Bool = false
 
     /// Bumped once each time this cell is *tapped* (not hovered) while
     /// already inactive, replaying the one-shot pulse below from scratch.
@@ -108,7 +113,7 @@ struct LiquidIconView: View {
                 .scaleEffect(isDragHovering ? peakScale : 1, anchor: .center)
                 .animation(hoverAnimation, value: isDragHovering)
 
-            if let badgeCount = item.badgeCount, badgeCount > 0 {
+            if showsNumericBadge, let badgeCount = item.badgeCount {
                 // Bigger than the plain dot and overlaps the corner more —
                 // doesn't affect `cellSize`/layout since it's just an
                 // offset ZStack overlay, same as the dot it replaces.
@@ -117,7 +122,7 @@ struct LiquidIconView: View {
                     .scaleEffect(isDragHovering ? peakScale : 1, anchor: .bottomLeading)
                     .animation(hoverAnimation, value: isDragHovering)
                     .offset(x: 9, y: -8)
-            } else if item.hasNotification {
+            } else if showsDot {
                 Circle()
                     .fill(Color(red: 29.0 / 255, green: 155.0 / 255, blue: 240.0 / 255))
                     .frame(width: 7, height: 7)
@@ -146,6 +151,14 @@ struct LiquidIconView: View {
     // Every icon (selected or not) renders at full opacity — only the
     // filled/outline artwork itself distinguishes the selected one.
     private var effectiveTint: Color { tint }
+
+    private var showsNumericBadge: Bool {
+        !useCompactBadge && (item.badgeCount ?? 0) > 0
+    }
+
+    private var showsDot: Bool {
+        useCompactBadge ? ((item.badgeCount ?? 0) > 0 || item.hasNotification) : item.hasNotification
+    }
 
     @ViewBuilder
     private var iconBody: some View {

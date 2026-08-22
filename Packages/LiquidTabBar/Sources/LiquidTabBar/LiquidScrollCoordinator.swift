@@ -10,60 +10,31 @@ public enum LiquidNavState: Equatable, Sendable {
     case collapsed
 }
 
-/// Turns raw scroll offset into a `LiquidNavState`, reporting changes via
-/// `onStateChange` rather than `@Published` — pair with a `@State` in the
-/// hosting view (see `View.liquidTabBar`).
-@MainActor
-public final class LiquidScrollCoordinator: ObservableObject {
-    public var onStateChange: ((LiquidNavState) -> Void)?
+private struct LiquidScrollOffsetHandlerKey: EnvironmentKey {
+    static let defaultValue: (@Sendable (CGFloat) -> Void)? = nil
+}
 
-    private let topThreshold: CGFloat = 4
-    private let upwardResetThreshold: CGFloat = 10
-    private let compactDistance: CGFloat = 36
-    private let collapseDistance: CGFloat = 160
-
-    private var state: LiquidNavState = .expanded
-    private var lastOffset: CGFloat = 0
-    private var downwardAccumulator: CGFloat = 0
-
-    public init() {}
-
-    public func handle(offsetY: CGFloat) {
-        let delta = offsetY - lastOffset
-        lastOffset = offsetY
-
-        if offsetY <= topThreshold {
-            downwardAccumulator = 0
-            setState(.expanded)
-            return
-        }
-
-        if delta > 0 {
-            downwardAccumulator += delta
-        } else if delta < -upwardResetThreshold {
-            downwardAccumulator = 0
-        }
-
-        if downwardAccumulator > collapseDistance {
-            setState(.collapsed)
-        } else if downwardAccumulator > compactDistance {
-            setState(.compact)
-        } else {
-            setState(.expanded)
-        }
-    }
-
-    private func setState(_ newState: LiquidNavState) {
-        guard newState != state else { return }
-        state = newState
-        onStateChange?(newState)
+extension EnvironmentValues {
+    /// Installed by `.liquidTabBar(onScrollOffsetChange:)` so any
+    /// `LiquidScrollView` inside `content` can report its offset straight up
+    /// to the host view's own `@State` — a plain closure, not an
+    /// `ObservableObject`. A `@Published`/`@StateObject`/`@ObservedObject`
+    /// coordinator reliably received every scroll update (confirmed via
+    /// instrumentation) but never caused the bar to re-render, across
+    /// several attempts (`@StateObject` and `@ObservedObject`, in both a
+    /// `ViewModifier` and a plain `View`). Routing the same value through a
+    /// closure instead sidesteps that reactivity gap entirely.
+    public var liquidScrollOffsetHandler: (@Sendable (CGFloat) -> Void)? {
+        get { self[LiquidScrollOffsetHandlerKey.self] }
+        set { self[LiquidScrollOffsetHandlerKey.self] = newValue }
     }
 }
 
 /// Drop-in replacement for `ScrollView` that reports its vertical scroll
-/// offset to the `LiquidScrollCoordinator` in the environment.
+/// offset to whatever handler `.liquidTabBar(...)` installed in the
+/// environment.
 public struct LiquidScrollView<Content: View>: View {
-    @EnvironmentObject private var coordinator: LiquidScrollCoordinator
+    @Environment(\.liquidScrollOffsetHandler) private var onOffsetChange
     private let content: Content
 
     public init(@ViewBuilder content: () -> Content) {
@@ -77,7 +48,7 @@ public struct LiquidScrollView<Content: View>: View {
         .onScrollGeometryChange(for: CGFloat.self) { geometry in
             geometry.contentOffset.y
         } action: { _, newValue in
-            coordinator.handle(offsetY: newValue)
+            onOffsetChange?(newValue)
         }
     }
 }
