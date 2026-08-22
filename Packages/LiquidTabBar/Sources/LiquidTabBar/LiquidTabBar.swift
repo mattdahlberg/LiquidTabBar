@@ -299,7 +299,7 @@ public struct LiquidComposeButton: View {
     var action: () -> Void
 
     public init(
-        accent: Color = Color(red: 0.11, green: 0.55, blue: 1.0),
+        accent: Color = Color(red: 29.0 / 255, green: 155.0 / 255, blue: 240.0 / 255),
         iconTint: Color = .white,
         state: LiquidNavState = .expanded,
         action: @escaping () -> Void

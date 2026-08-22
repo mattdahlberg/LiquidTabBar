@@ -1,5 +1,18 @@
 import SwiftUI
 
+extension View {
+    /// The 24->32->24-style one-shot pulse, factored out so the icon glyph
+    /// and its badge/dot can share identical timing while each scales
+    /// around its own anchor rather than the ZStack's combined center.
+    func liquidBounce(trigger: Int, peakScale: CGFloat, anchor: UnitPoint = .center) -> some View {
+        phaseAnimator([false, true, false], trigger: trigger) { content, phase in
+            content.scaleEffect(phase ? peakScale : 1, anchor: anchor)
+        } animation: { phase in
+            phase ? .easeOut(duration: 0.175) : .easeIn(duration: 0.175)
+        }
+    }
+}
+
 /// Renders SVG path data scaled and centered to fit its frame.
 public struct LiquidIconShape: Shape {
     enum RenderMode {
@@ -82,18 +95,20 @@ struct LiquidIconView: View {
         ZStack(alignment: .topTrailing) {
             iconBody
                 .frame(width: size, height: size)
-                .phaseAnimator([false, true, false], trigger: bounceTrigger) { content, phase in
-                    // 24x24 -> 32x32 -> 24x24, a single self-contained pulse
-                    // rather than a sustained enlarged state.
-                    content.scaleEffect(phase ? 32 / size : 1, anchor: .center)
-                } animation: { phase in
-                    phase ? .easeOut(duration: 0.175) : .easeIn(duration: 0.175)
-                }
+                .liquidBounce(trigger: bounceTrigger, peakScale: 32 / size)
 
-            if item.hasNotification {
+            if let badgeCount = item.badgeCount, badgeCount > 0 {
+                // Bigger than the plain dot and overlaps the corner more —
+                // doesn't affect `cellSize`/layout since it's just an
+                // offset ZStack overlay, same as the dot it replaces.
+                LiquidBadgeView(count: badgeCount)
+                    .liquidBounce(trigger: bounceTrigger, peakScale: 32 / size, anchor: .bottomLeading)
+                    .offset(x: 9, y: -8)
+            } else if item.hasNotification {
                 Circle()
-                    .fill(Color(red: 0.31, green: 0.71, blue: 1.0))
+                    .fill(Color(red: 29.0 / 255, green: 155.0 / 255, blue: 240.0 / 255))
                     .frame(width: 7, height: 7)
+                    .liquidBounce(trigger: bounceTrigger, peakScale: 32 / size, anchor: .bottomLeading)
                     .offset(x: 4, y: -4)
             }
         }
@@ -129,5 +144,28 @@ struct LiquidIconView: View {
             LiquidIconShape(pathData: item.iconPath, nativeSize: item.iconNativeSize)
                 .fill(effectiveTint, style: FillStyle(eoFill: true))
         }
+    }
+}
+
+/// A numbered notification badge — a circle for a single digit, widening
+/// into a pill as the number grows. A bare `Capsule` naturally resolves to
+/// a perfect circle when its frame is square, so no separate circle/pill
+/// branching is needed: the text's own width (plus padding) drives the
+/// shape, with `minWidth` just floors it at a circle for one digit.
+private struct LiquidBadgeView: View {
+    let count: Int
+    private let height: CGFloat = 16
+
+    var body: some View {
+        Text("\(count)")
+            .font(.system(size: 11, weight: .bold))
+            .foregroundStyle(.white)
+            .lineLimit(1)
+            .fixedSize()
+            .padding(.horizontal, 4)
+            .frame(minWidth: height, minHeight: height)
+            .background {
+                Capsule().fill(Color(red: 29.0 / 255, green: 155.0 / 255, blue: 240.0 / 255))
+            }
     }
 }

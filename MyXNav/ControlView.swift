@@ -21,9 +21,9 @@ struct ControlView: View {
         LiquidTabItem(
             iconPath: LiquidTabIcons.notification,
             activePath: LiquidTabIcons.notificationFilled,
-            hasNotification: true
+            badgeCount: 1
         ),
-        LiquidTabItem(iconPath: LiquidTabIcons.chat, hasNotification: true),
+        LiquidTabItem(iconPath: LiquidTabIcons.chat, badgeCount: 12),
         LiquidTabItem(
             iconPath: LiquidTabIcons.accountOutlined,
             iconNativeSize: LiquidTabIcons.accountNativeSize,

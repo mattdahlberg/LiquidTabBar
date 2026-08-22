@@ -12,8 +12,15 @@ public struct LiquidTabItem: Sendable {
     /// approximated from `iconPath` (nonzero fill, or a stroke boost for `thickerActiveStroke`).
     public var activePath: String?
 
-    /// Shows a small notification dot in the icon's top-right corner.
+    /// Shows a small notification dot in the icon's top-right corner. Mutually
+    /// exclusive with `badgeCount` in practice — an item showing a numbered
+    /// badge has no separate use for the plain dot.
     public var hasNotification: Bool
+
+    /// Shows a numbered badge overlapping the icon's top-right corner instead
+    /// of the plain dot — a circle for a single digit, widening into a pill
+    /// for multiple digits. `nil` or `0` shows nothing.
+    public var badgeCount: Int?
 
     /// Active state renders as a thicker outline instead of a filled glyph (e.g. Search).
     public var thickerActiveStroke: Bool
@@ -23,12 +30,14 @@ public struct LiquidTabItem: Sendable {
         iconNativeSize: CGSize = CGSize(width: 24, height: 24),
         activePath: String? = nil,
         hasNotification: Bool = false,
+        badgeCount: Int? = nil,
         thickerActiveStroke: Bool = false
     ) {
         self.iconPath = iconPath
         self.iconNativeSize = iconNativeSize
         self.activePath = activePath
         self.hasNotification = hasNotification
+        self.badgeCount = badgeCount
         self.thickerActiveStroke = thickerActiveStroke
     }
 }
