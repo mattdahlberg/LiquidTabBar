@@ -50,13 +50,21 @@ public struct LiquidTabBar: View {
     /// — a smaller, less noticeable jump rather than a visible "catch-up."
     private let longPressThreshold: TimeInterval = 0.10
     private let cellSpacing: CGFloat = 16
+    /// Mirrors `selection`, except it only updates on a genuine commit — a
+    /// plain tap, or a drag's release — never during a drag's live hover.
+    /// The Pill and the bounce both track `selection` directly (so they
+    /// preview live as you drag across cells), but each icon's own filled/
+    /// outline artwork and full-vs-dimmed opacity key off this instead, so
+    /// hovering past an icon doesn't flip it into its "selected" look before
+    /// you've actually committed to it.
+    @State private var committedSelection: Int
 
     public init(
         selection: Binding<Int>,
         items: [LiquidTabItem],
         tint: Color = .white,
         glass: Glass = .regular,
-        activeHighlight: Color = Color.white.opacity(0.22),
+        activeHighlight: Color = Color.white.opacity(0.12),
         state: LiquidNavState = .expanded
     ) {
         self._selection = selection
@@ -65,6 +73,7 @@ public struct LiquidTabBar: View {
         self.glass = glass
         self.activeHighlight = activeHighlight
         self.state = state
+        self._committedSelection = State(initialValue: selection.wrappedValue)
     }
 
     private var isCompact: Bool { state != .expanded }
@@ -235,6 +244,7 @@ public struct LiquidTabBar: View {
                 }
                 withAnimation(.spring(response: 0.32, dampingFraction: 0.82)) {
                     selection = finalIndex
+                    committedSelection = finalIndex
                     liveDragX = nil
                     isLongPressActive = false
                 }
@@ -257,13 +267,21 @@ public struct LiquidTabBar: View {
 
     private func cell(index: Int, item: LiquidTabItem) -> some View {
         let isActive = selection == index
+        let isVisuallySelected = committedSelection == index
         return Button {
             guard !suppressNextTap else { return }
             withAnimation(.spring(response: 0.18, dampingFraction: 0.82)) {
                 selection = index
+                committedSelection = index
             }
         } label: {
-            LiquidIconView(item: item, isActive: isActive, tint: tint)
+            LiquidIconView(
+                item: item,
+                isActive: isActive,
+                isVisuallySelected: isVisuallySelected,
+                tint: tint,
+                allowsPopAnimation: state != .collapsed
+            )
                 .frame(width: cellSize.width, height: cellSize.height)
                 .contentShape(Rectangle())
         }
@@ -329,7 +347,7 @@ private struct LiquidTabBarOverlay<Content: View>: View {
     /// Margin from the screen edges — used for the bar's leading/trailing/
     /// bottom insets, the collapsed Home circle's leading corner, and the
     /// compose circle's trailing corner.
-    private let edgeMargin: CGFloat = 16
+    private let edgeMargin: CGFloat = 20
     /// Extra lift so the compose FAB floats above the wide expanded/compact
     /// bar; not needed once the bar has collapsed down to its own corner.
     private let composeFloatingLift: CGFloat = 80

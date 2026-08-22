@@ -59,14 +59,36 @@ public struct LiquidIconShape: Shape {
 /// One icon cell: line/filled/thicker active states plus an optional notification dot.
 struct LiquidIconView: View {
     let item: LiquidTabItem
+    /// Live — true the instant this cell is hovered during a drag, or
+    /// tapped. Drives only the bounce, so hovering still gives that
+    /// tactile feedback without committing the icon's look yet.
     let isActive: Bool
+    /// Committed — true only once this cell has actually been selected (a
+    /// tap, or a drag's release), never during a drag's live hover. Drives
+    /// the filled/outline artwork and the full-vs-dimmed opacity.
+    let isVisuallySelected: Bool
     var tint: Color = .primary
     var size: CGFloat = 24
+    /// Disabled once collapsed (matching the Pill's own hide-when-collapsed
+    /// rule) — collapsed shows only Home, permanently active, so there's
+    /// never a real "becomes active" transition to animate there anyway.
+    var allowsPopAnimation: Bool = true
+
+    /// Bumped once each time this cell newly becomes active (by tap *or* by
+    /// a drag hovering onto it), replaying the bounce below from scratch.
+    @State private var bounceTrigger = 0
 
     var body: some View {
         ZStack(alignment: .topTrailing) {
             iconBody
                 .frame(width: size, height: size)
+                .phaseAnimator([false, true, false], trigger: bounceTrigger) { content, phase in
+                    // 24x24 -> 32x32 -> 24x24, a single self-contained pulse
+                    // rather than a sustained enlarged state.
+                    content.scaleEffect(phase ? 32 / size : 1, anchor: .center)
+                } animation: { phase in
+                    phase ? .easeOut(duration: 0.175) : .easeIn(duration: 0.175)
+                }
 
             if item.hasNotification {
                 Circle()
@@ -75,28 +97,37 @@ struct LiquidIconView: View {
                     .offset(x: 4, y: -4)
             }
         }
+        .onChange(of: isActive) { _, newValue in
+            guard newValue, allowsPopAnimation else { return }
+            bounceTrigger += 1
+        }
+    }
+
+    // TEST: selected icon at full opacity, others dimmed to 70%.
+    private var effectiveTint: Color {
+        tint.opacity(isVisuallySelected ? 1.0 : 0.7)
     }
 
     @ViewBuilder
     private var iconBody: some View {
-        if isActive, let activePath = item.activePath {
+        if isVisuallySelected, let activePath = item.activePath {
             // Real dedicated artwork, once supplied — rendered as-is.
             LiquidIconShape(pathData: activePath, nativeSize: item.iconNativeSize)
-                .fill(tint, style: FillStyle(eoFill: true))
-        } else if isActive, item.thickerActiveStroke {
+                .fill(effectiveTint, style: FillStyle(eoFill: true))
+        } else if isVisuallySelected, item.thickerActiveStroke {
             // Search: bold outline, not filled.
             let shape = LiquidIconShape(pathData: item.iconPath, nativeSize: item.iconNativeSize)
             shape
-                .fill(tint, style: FillStyle(eoFill: true))
-                .overlay(shape.stroke(tint, lineWidth: 1.5))
-        } else if isActive {
+                .fill(effectiveTint, style: FillStyle(eoFill: true))
+                .overlay(shape.stroke(effectiveTint, lineWidth: 1.5))
+        } else if isVisuallySelected {
             // Solid filled glyph approximated from the outer contour only,
             // for icons with no dedicated `activePath` artwork.
             LiquidIconShape(pathData: item.iconPath, nativeSize: item.iconNativeSize, renderMode: .solidOuterContour)
-                .fill(tint)
+                .fill(effectiveTint)
         } else {
             LiquidIconShape(pathData: item.iconPath, nativeSize: item.iconNativeSize)
-                .fill(tint, style: FillStyle(eoFill: true))
+                .fill(effectiveTint, style: FillStyle(eoFill: true))
         }
     }
 }
