@@ -307,6 +307,22 @@ public struct LiquidTabBar: View {
     }
 }
 
+extension LiquidTabBar {
+    /// The bar's actual on-screen corner radius at a given state, after its
+    /// own `.scaleEffect` — every state's height is small enough that
+    /// `.concentric` clamps this to a full stadium (or a true circle, once
+    /// square), so this is just half of the (possibly scaled-down) height,
+    /// matching what genuinely gets rendered. `LiquidTabBarOverlay` uses
+    /// this to *derive* the correct margin for real concentricity at each
+    /// state, rather than a separately hand-picked constant per state.
+    static func effectiveCornerRadius(for state: LiquidNavState) -> CGFloat {
+        let cellHeight: CGFloat = 40
+        let verticalPadding: CGFloat = state == .collapsed ? 9 : 12
+        let scale: CGFloat = state == .expanded ? 1 : 0.86
+        return (cellHeight + 2 * verticalPadding) / 2 * scale
+    }
+}
+
 /// The separate floating compose/post button — an accent-tinted interactive
 /// glass circle, distinct from the bar's plain glass.
 public struct LiquidComposeButton: View {
@@ -361,10 +377,26 @@ private struct LiquidTabBarOverlay<Content: View>: View {
     var showCompose: Bool
     var onCompose: (() -> Void)?
 
+    /// Calibrated once from the expanded state's own hand-tuned 20pt
+    /// margin: referenceConcentricRadius = 20 (that margin) + 32 (the
+    /// expanded bar's own corner radius) = 52. From here on treated as a
+    /// fixed "effective device corner radius," so every other state's
+    /// margin is *derived* — margin = referenceConcentricRadius minus that
+    /// state's own corner radius — instead of a separately hand-picked
+    /// constant. That keeps the bar genuinely concentric (its corner arc
+    /// sharing the same center as the screen's own corner arc), not just
+    /// visually pill-shaped, as new states (e.g. collapsed) are added:
+    /// a smaller bar needs proportionally *more* margin to still share
+    /// that same center, exactly like Instagram's tab bar moving up as it
+    /// shrinks on scroll.
+    private let referenceConcentricRadius: CGFloat = 52
+
     /// Margin from the screen edges — used for the bar's leading/trailing/
     /// bottom insets, the collapsed Home circle's leading corner, and the
     /// compose circle's trailing corner.
-    private let edgeMargin: CGFloat = 20
+    private func edgeMargin(for state: LiquidNavState) -> CGFloat {
+        referenceConcentricRadius - LiquidTabBar.effectiveCornerRadius(for: state)
+    }
     /// Extra lift so the compose FAB floats above the wide expanded/compact
     /// bar; not needed once the bar has collapsed down to its own corner.
     private let composeFloatingLift: CGFloat = 80
@@ -399,14 +431,14 @@ private struct LiquidTabBarOverlay<Content: View>: View {
                     )
                     Spacer(minLength: 0)
                 }
-                .padding(.horizontal, edgeMargin)
-                .padding(.bottom, edgeMargin - bottomInset)
+                .padding(.horizontal, edgeMargin(for: navState))
+                .padding(.bottom, edgeMargin(for: navState) - bottomInset)
             }
             .overlay(alignment: .bottomTrailing) {
                 if showCompose, let onCompose {
                     LiquidComposeButton(state: navState, action: onCompose)
-                        .padding(.trailing, edgeMargin)
-                        .padding(.bottom, edgeMargin - bottomInset + (navState == .collapsed ? 0 : composeFloatingLift))
+                        .padding(.trailing, edgeMargin(for: navState))
+                        .padding(.bottom, edgeMargin(for: navState) - bottomInset + (navState == .collapsed ? 0 : composeFloatingLift))
                         .transition(.scale(scale: 0.4).combined(with: .opacity))
                 }
             }
