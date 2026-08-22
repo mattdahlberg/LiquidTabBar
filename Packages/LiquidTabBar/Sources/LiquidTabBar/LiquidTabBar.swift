@@ -13,7 +13,27 @@ public struct LiquidTabBar: View {
     var activeHighlight: Color
     let state: LiquidNavState
 
-    @Namespace private var pillNamespace
+    /// When the current touch-down began — `nil` between touches. Used to
+    /// hand-time the "long press" part of `cellDragGesture`.
+    @State private var pressStart: Date?
+    /// Which cell was active when this touch began — captured once at
+    /// touch-down rather than re-read from the live `selection`, since
+    /// `selection` itself changes as soon as the drag crosses into a new
+    /// cell; gating against the live value meant the very first cell-change
+    /// made every subsequent frame fail the "started on the active Pill"
+    /// check, silently freezing the live re-select after just one step.
+    @State private var dragOriginIndex: Int?
+    /// The Pill's live x-position while a long-press-drag is in progress —
+    /// `nil` when not dragging. While non-nil, the Pill tracks this value
+    /// directly (no animation), so it follows the finger 1:1 instead of
+    /// hopping between discrete cell positions with a spring in between.
+    @State private var liveDragX: CGFloat?
+    /// True from the moment a long-press-drag engages until release —
+    /// drives the Pill's grow/retract (`highlightGap` shrinks from 8pt to
+    /// 2pt while true) as the only feedback that a drag is now live.
+    @State private var isLongPressActive = false
+    private let longPressThreshold: TimeInterval = 0.35
+    private let cellSpacing: CGFloat = 16
 
     public init(
         selection: Binding<Int>,
@@ -58,8 +78,55 @@ public struct LiquidTabBar: View {
         state == .collapsed ? CGSize(width: 40, height: 40) : CGSize(width: 48, height: 40)
     }
 
+    /// Indices actually laid out in the `HStack` right now — mirrors the
+    /// `ForEach` filter below (all cells, except only Home once collapsed).
+    private var visibleIndices: [Int] {
+        items.indices.filter { $0 == 0 || state != .collapsed }
+    }
+
+    /// Each cell's frame relative to the `HStack`'s own top-left — computed
+    /// directly from the fixed `cellSize`/`cellSpacing` layout rather than
+    /// measured via `GeometryReader`/`PreferenceKey`: that approach fed
+    /// children's geometry back into a state var this same view's `.gesture`
+    /// depends on, which SwiftUI's attribute graph flagged as a genuine
+    /// dependency cycle (visible in the console as "AttributeGraph: cycle
+    /// detected") — and silently broke touch delivery instead of erroring.
+    /// Since every cell is a uniform, known size in a plain `HStack`, the
+    /// math is trivial and has no such cycle.
+    private func cellFrame(for index: Int) -> CGRect? {
+        guard let position = visibleIndices.firstIndex(of: index) else { return nil }
+        let x = CGFloat(position) * (cellSize.width + cellSpacing)
+        return CGRect(x: x, y: 0, width: cellSize.width, height: cellSize.height)
+    }
+
+    private func index(at point: CGPoint) -> Int? {
+        visibleIndices.first { cellFrame(for: $0)?.contains(point) == true }
+    }
+
+    /// Nearest cell to an x-position by center distance, not containment —
+    /// used to resolve a release that lands between two cells (or past the
+    /// first/last one) to "whichever icon is closest," per the requested
+    /// snap-on-release behavior.
+    private func closestIndex(toX x: CGFloat) -> Int? {
+        visibleIndices.min { a, b in
+            let da = abs((cellFrame(for: a)?.midX ?? .infinity) - x)
+            let db = abs((cellFrame(for: b)?.midX ?? .infinity) - x)
+            return da < db
+        }
+    }
+
+    /// Keeps the live-dragged Pill from overshooting past the first/last
+    /// cell's own center when the finger drags beyond the bar's ends.
+    private func clampedDragX(_ x: CGFloat) -> CGFloat {
+        guard let firstX = visibleIndices.first.flatMap({ cellFrame(for: $0)?.midX }),
+              let lastX = visibleIndices.last.flatMap({ cellFrame(for: $0)?.midX }) else { return x }
+        return min(max(x, firstX), lastX)
+    }
+
+    private let barCoordinateSpace = "LiquidTabBar.cells"
+
     public var body: some View {
-        HStack(spacing: 16) {
+        HStack(spacing: cellSpacing) {
             ForEach(Array(items.enumerated()), id: \.offset) { index, item in
                 if index == 0 || state != .collapsed {
                     cell(index: index, item: item)
@@ -67,6 +134,8 @@ public struct LiquidTabBar: View {
                 }
             }
         }
+        .overlay(alignment: .topLeading) { pill }
+        .coordinateSpace(name: barCoordinateSpace)
         .padding(.horizontal, horizontalPadding)
         .padding(.vertical, verticalPadding)
         .glassEffect(glass, in: barShape)
@@ -74,14 +143,81 @@ public struct LiquidTabBar: View {
         .scaleEffect(isCompact ? 0.86 : 1, anchor: .center)
     }
 
-    /// Equal breathing room, on every side, between the active-highlight
-    /// capsule and the bar's own edge — the bar's own padding is asymmetric
-    /// (wider side margins than top/bottom, since it's a horizontal pill), so
-    /// matching the gap on every side requires growing the highlight itself
-    /// by a different amount horizontally vs. vertically. Derived from the
-    /// bar's padding so it stays correct if those values ever change; the
-    /// touch-target `cellSize` itself is untouched.
-    private let highlightGap: CGFloat = 8
+    /// The single free-floating Pill, positioned by `.position` rather than
+    /// per-cell `matchedGeometryEffect` — while a drag is live it tracks
+    /// `liveDragX` with no animation (1:1 with the finger); otherwise it
+    /// tracks the selected cell's own center, animated. Hidden once
+    /// collapsed, matching the existing "filled icon alone is enough" call.
+    @ViewBuilder private var pill: some View {
+        if state != .collapsed, let activeFrame = cellFrame(for: selection) {
+            Capsule()
+                .fill(activeHighlight)
+                .frame(width: highlightSize.width, height: highlightSize.height)
+                .position(x: liveDragX ?? activeFrame.midX, y: activeFrame.midY)
+                .allowsHitTesting(false)
+        }
+    }
+
+    /// Long-press on the active Pill, then drag across the other cells to
+    /// re-select live — Control-Center-slider style. Attached via
+    /// `.simultaneousGesture` directly on each cell's `Button` (the
+    /// documented-safe way to pair a `Button` with a competing recognizer)
+    /// rather than on an ancestor of the `Button`s.
+    private var cellDragGesture: some Gesture {
+        DragGesture(minimumDistance: 0, coordinateSpace: .named(barCoordinateSpace))
+            .onChanged { drag in
+                if pressStart == nil {
+                    pressStart = Date()
+                    dragOriginIndex = selection
+                }
+                guard let pressStart, Date().timeIntervalSince(pressStart) >= longPressThreshold,
+                      let originIndex = dragOriginIndex,
+                      let activeFrame = cellFrame(for: originIndex),
+                      activeFrame.contains(drag.startLocation) else { return }
+
+                if !isLongPressActive {
+                    withAnimation(.spring(response: 0.22, dampingFraction: 0.75)) {
+                        isLongPressActive = true
+                    }
+                }
+                // Deliberately no `withAnimation` here — the Pill should
+                // track the finger directly, not spring toward it, so
+                // dragging across several icons quickly feels continuous
+                // instead of visibly pausing at each one in turn.
+                let x = clampedDragX(drag.location.x)
+                liveDragX = x
+                if let nearest = closestIndex(toX: x), nearest != selection {
+                    UIImpactFeedbackGenerator(style: .light).impactOccurred()
+                    selection = nearest
+                }
+            }
+            .onEnded { drag in
+                defer {
+                    pressStart = nil
+                    dragOriginIndex = nil
+                }
+                // Not a long-press-drag (just a quick tap) — the `Button`'s
+                // own action already handles selection with its own, faster
+                // animation; nothing further to do here.
+                guard isLongPressActive else { return }
+                let finalIndex = closestIndex(toX: liveDragX ?? drag.location.x) ?? selection
+                if finalIndex != selection {
+                    UIImpactFeedbackGenerator(style: .light).impactOccurred()
+                }
+                withAnimation(.spring(response: 0.32, dampingFraction: 0.82)) {
+                    selection = finalIndex
+                    liveDragX = nil
+                    isLongPressActive = false
+                }
+            }
+    }
+
+    /// Breathing room between the Pill and the bar's own edge on every
+    /// side (see `highlightSize` below) — shrinks from its 8pt resting
+    /// value to 2pt while a long-press-drag is active, growing the Pill
+    /// as the tactile cue that the drag-to-reselect mode has engaged, then
+    /// retracting back to 8pt the moment the touch is released.
+    private var highlightGap: CGFloat { isLongPressActive ? 2 : 8 }
 
     private var highlightSize: CGSize {
         CGSize(
@@ -92,28 +228,17 @@ public struct LiquidTabBar: View {
 
     private func cell(index: Int, item: LiquidTabItem) -> some View {
         let isActive = selection == index
-        // Once collapsed to a single circle, the filled white glyph alone
-        // indicates "active" — the highlight pill would just clutter a shape
-        // that's already only ever showing Home.
-        let showHighlight = isActive && state != .collapsed
         return Button {
-            withAnimation(.spring(response: 0.35, dampingFraction: 0.8)) {
+            withAnimation(.spring(response: 0.18, dampingFraction: 0.82)) {
                 selection = index
             }
         } label: {
             LiquidIconView(item: item, isActive: isActive, tint: tint)
                 .frame(width: cellSize.width, height: cellSize.height)
-                .background {
-                    if showHighlight {
-                        Capsule()
-                            .fill(activeHighlight)
-                            .frame(width: highlightSize.width, height: highlightSize.height)
-                            .matchedGeometryEffect(id: "activePill", in: pillNamespace)
-                    }
-                }
                 .contentShape(Rectangle())
         }
         .buttonStyle(.plain)
+        .simultaneousGesture(cellDragGesture)
     }
 }
 
