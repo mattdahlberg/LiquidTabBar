@@ -1,0 +1,13 @@
+# Xcode
+DerivedData/
+*.xcuserstate
+xcuserdata/
+*.xcscmblueprint
+
+# Swift Package Manager
+.build/
+Packages/LiquidTabBar/.swiftpm/
+.swiftpm/
+
+# macOS
+.DS_Store
