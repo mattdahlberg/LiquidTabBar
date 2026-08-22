@@ -195,25 +195,40 @@ public struct LiquidTabBar: View {
                     pressStart = Date()
                     dragOriginIndex = selection
                     suppressNextTap = false
+                    // A real timer, not a re-check on the next `onChanged` —
+                    // a *stationary* hold never produces another `onChanged`
+                    // call at all (no movement = no gesture update), so
+                    // engagement would otherwise only ever get noticed once
+                    // the finger actually started moving — by which point
+                    // it had often already crossed into the next cell,
+                    // making the origin cell's own hover-scale too brief to
+                    // ever see. Scheduling it directly off touch-down means
+                    // the origin cell reliably gets its hover-scale too.
+                    let originIndex = selection
+                    DispatchQueue.main.asyncAfter(deadline: .now() + longPressThreshold) {
+                        guard pressStart != nil, dragOriginIndex == originIndex, !isLongPressActive else { return }
+                        suppressNextTap = true
+                        withAnimation(.spring(response: 0.22, dampingFraction: 0.75)) {
+                            isLongPressActive = true
+                        }
+                    }
                 }
-                guard let pressStart, Date().timeIntervalSince(pressStart) >= longPressThreshold,
+                guard isLongPressActive,
                       let originIndex = dragOriginIndex,
                       let activeFrame = cellFrame(for: originIndex),
                       activeFrame.contains(drag.startLocation) else { return }
 
-                if !isLongPressActive {
-                    suppressNextTap = true
-                    withAnimation(.spring(response: 0.22, dampingFraction: 0.75)) {
-                        isLongPressActive = true
-                    }
-                }
                 // `disablesAnimations` — not just an absent `withAnimation` —
                 // because leaving this to "no explicit animation" measurably
                 // wasn't enough: the Pill only ever visibly caught up on
                 // release instead of tracking the finger. This forces the
                 // update through with zero animation regardless of any
                 // ambient transaction, so the Pill moves the instant the
-                // finger does.
+                // finger does. Scoped to *just* `liveDragX` — `selection`
+                // used to be set in here too, which also silently forced
+                // off the icon's own grow animation as a side effect (it
+                // shares this same transaction), leaving it snapping to
+                // peak scale instead of easing up to it.
                 let x = clampedDragX(drag.location.x)
                 let nearest = closestIndex(toX: x)
                 let crossedToNewCell = nearest != nil && nearest != selection
@@ -224,9 +239,9 @@ public struct LiquidTabBar: View {
                 noAnim.disablesAnimations = true
                 withTransaction(noAnim) {
                     liveDragX = x
-                    if crossedToNewCell, let nearest {
-                        selection = nearest
-                    }
+                }
+                if crossedToNewCell, let nearest {
+                    selection = nearest
                 }
             }
             .onEnded { drag in
@@ -268,6 +283,7 @@ public struct LiquidTabBar: View {
     private func cell(index: Int, item: LiquidTabItem) -> some View {
         let isActive = selection == index
         let isVisuallySelected = committedSelection == index
+        let isDragHovering = isLongPressActive && isActive
         return Button {
             guard !suppressNextTap else { return }
             withAnimation(.spring(response: 0.18, dampingFraction: 0.82)) {
@@ -279,6 +295,7 @@ public struct LiquidTabBar: View {
                 item: item,
                 isActive: isActive,
                 isVisuallySelected: isVisuallySelected,
+                isDragHovering: isDragHovering,
                 tint: tint,
                 allowsPopAnimation: state != .collapsed
             )

@@ -8,7 +8,7 @@ extension View {
         phaseAnimator([false, true, false], trigger: trigger) { content, phase in
             content.scaleEffect(phase ? peakScale : 1, anchor: anchor)
         } animation: { phase in
-            phase ? .easeOut(duration: 0.175) : .easeIn(duration: 0.175)
+            phase ? .easeOut(duration: 0.15) : .easeIn(duration: 0.15)
         }
     }
 }
@@ -80,6 +80,14 @@ struct LiquidIconView: View {
     /// tap, or a drag's release), never during a drag's live hover. Drives
     /// the filled/outline artwork and the full-vs-dimmed opacity.
     let isVisuallySelected: Bool
+    /// True only while a long-press-drag is live *and* this cell is its
+    /// current target — distinct from `isActive`, which is also true for
+    /// that same moment but doesn't say whether it's an in-progress hover
+    /// versus an already-settled tap. While this is true the icon holds at
+    /// its peak scale instead of auto-returning, since the user hasn't
+    /// committed to this cell yet; it shrinks back the moment the hover
+    /// moves elsewhere or the drag ends.
+    var isDragHovering: Bool = false
     var tint: Color = .primary
     var size: CGFloat = 24
     /// Disabled once collapsed (matching the Pill's own hide-when-collapsed
@@ -87,41 +95,57 @@ struct LiquidIconView: View {
     /// never a real "becomes active" transition to animate there anyway.
     var allowsPopAnimation: Bool = true
 
-    /// Bumped once each time this cell newly becomes active (by tap *or* by
-    /// a drag hovering onto it), replaying the bounce below from scratch.
+    /// Bumped once each time this cell is *tapped* (not hovered) while
+    /// already inactive, replaying the one-shot pulse below from scratch.
     @State private var bounceTrigger = 0
+    private var peakScale: CGFloat { 32 / size }
 
     var body: some View {
         ZStack(alignment: .topTrailing) {
             iconBody
                 .frame(width: size, height: size)
-                .liquidBounce(trigger: bounceTrigger, peakScale: 32 / size)
+                .liquidBounce(trigger: bounceTrigger, peakScale: peakScale)
+                .scaleEffect(isDragHovering ? peakScale : 1, anchor: .center)
+                .animation(hoverAnimation, value: isDragHovering)
 
             if let badgeCount = item.badgeCount, badgeCount > 0 {
                 // Bigger than the plain dot and overlaps the corner more —
                 // doesn't affect `cellSize`/layout since it's just an
                 // offset ZStack overlay, same as the dot it replaces.
                 LiquidBadgeView(count: badgeCount)
-                    .liquidBounce(trigger: bounceTrigger, peakScale: 32 / size, anchor: .bottomLeading)
+                    .liquidBounce(trigger: bounceTrigger, peakScale: peakScale, anchor: .bottomLeading)
+                    .scaleEffect(isDragHovering ? peakScale : 1, anchor: .bottomLeading)
+                    .animation(hoverAnimation, value: isDragHovering)
                     .offset(x: 9, y: -8)
             } else if item.hasNotification {
                 Circle()
                     .fill(Color(red: 29.0 / 255, green: 155.0 / 255, blue: 240.0 / 255))
                     .frame(width: 7, height: 7)
-                    .liquidBounce(trigger: bounceTrigger, peakScale: 32 / size, anchor: .bottomLeading)
+                    .liquidBounce(trigger: bounceTrigger, peakScale: peakScale, anchor: .bottomLeading)
+                    .scaleEffect(isDragHovering ? peakScale : 1, anchor: .bottomLeading)
+                    .animation(hoverAnimation, value: isDragHovering)
                     .offset(x: 4, y: -4)
             }
         }
         .onChange(of: isActive) { _, newValue in
-            guard newValue, allowsPopAnimation else { return }
+            // A drag's hover already handled by the `isDragHovering`-driven
+            // scaleEffect above — only a genuine tap needs the one-shot
+            // pulse, so this only fires for that case.
+            guard newValue, allowsPopAnimation, !isDragHovering else { return }
             bounceTrigger += 1
         }
     }
 
-    // TEST: selected icon at full opacity, others dimmed to 70%.
-    private var effectiveTint: Color {
-        tint.opacity(isVisuallySelected ? 1.0 : 0.7)
+    // TEST: symmetric ease-in-ease-out for both the hover grow and shrink,
+    // in place of the previous easeOut-up/easeIn-down split. Revert to the
+    // split above if this reads worse.
+    private var hoverAnimation: Animation {
+        .easeInOut(duration: 0.15)
     }
+
+    // Every icon (selected or not) renders at full opacity — only the
+    // filled/outline artwork itself distinguishes the selected one.
+    private var effectiveTint: Color { tint }
 
     @ViewBuilder
     private var iconBody: some View {
@@ -158,7 +182,7 @@ private struct LiquidBadgeView: View {
 
     var body: some View {
         Text("\(count)")
-            .font(.system(size: 11, weight: .bold))
+            .font(.system(size: 11, weight: .semibold))
             .foregroundStyle(.white)
             .lineLimit(1)
             .fixedSize()
