@@ -18,7 +18,11 @@ struct ControlView: View {
     private let tabs: [LiquidTabItem] = [
         LiquidTabItem(iconPath: LiquidTabIcons.home, hasNotification: true),
         LiquidTabItem(iconPath: LiquidTabIcons.search, thickerActiveStroke: true),
-        LiquidTabItem(iconPath: LiquidTabIcons.notification, hasNotification: true),
+        LiquidTabItem(
+            iconPath: LiquidTabIcons.notification,
+            activePath: LiquidTabIcons.notificationFilled,
+            hasNotification: true
+        ),
         LiquidTabItem(iconPath: LiquidTabIcons.chat, hasNotification: true),
         LiquidTabItem(
             iconPath: LiquidTabIcons.accountOutlined,

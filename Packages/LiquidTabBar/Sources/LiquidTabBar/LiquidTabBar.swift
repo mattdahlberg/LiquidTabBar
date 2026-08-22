@@ -32,7 +32,23 @@ public struct LiquidTabBar: View {
     /// drives the Pill's grow/retract (`highlightGap` shrinks from 8pt to
     /// 2pt while true) as the only feedback that a drag is now live.
     @State private var isLongPressActive = false
-    private let longPressThreshold: TimeInterval = 0.35
+    /// Set the instant a long-press-drag engages, and checked by every
+    /// cell's `Button.action` before it applies `selection = index`. A
+    /// plain `.plain`-style `Button` fires its action on release even when
+    /// the touch drifted well outside its own bounds first — so for a fast
+    /// swipe (one that crosses `longPressThreshold` without ever pausing
+    /// first), *both* `cellDragGesture.onEnded` (correctly resolving the
+    /// release point) and the *origin* cell's `Button.action` (still firing,
+    /// reasserting the cell the touch started on) would run for the same
+    /// release, and whichever happened to apply last silently won — visible
+    /// as the Pill snapping to the right place, then reverting back to
+    /// where the touch began. This flag makes that race a no-op instead.
+    @State private var suppressNextTap = false
+    /// How long a touch must sit before the drag-to-reselect mode engages.
+    /// Shorter means less finger travel happens before engagement, so the
+    /// Pill's first live-tracked position is closer to where it was resting
+    /// — a smaller, less noticeable jump rather than a visible "catch-up."
+    private let longPressThreshold: TimeInterval = 0.10
     private let cellSpacing: CGFloat = 16
 
     public init(
@@ -169,6 +185,7 @@ public struct LiquidTabBar: View {
                 if pressStart == nil {
                     pressStart = Date()
                     dragOriginIndex = selection
+                    suppressNextTap = false
                 }
                 guard let pressStart, Date().timeIntervalSince(pressStart) >= longPressThreshold,
                       let originIndex = dragOriginIndex,
@@ -176,19 +193,31 @@ public struct LiquidTabBar: View {
                       activeFrame.contains(drag.startLocation) else { return }
 
                 if !isLongPressActive {
+                    suppressNextTap = true
                     withAnimation(.spring(response: 0.22, dampingFraction: 0.75)) {
                         isLongPressActive = true
                     }
                 }
-                // Deliberately no `withAnimation` here — the Pill should
-                // track the finger directly, not spring toward it, so
-                // dragging across several icons quickly feels continuous
-                // instead of visibly pausing at each one in turn.
+                // `disablesAnimations` — not just an absent `withAnimation` —
+                // because leaving this to "no explicit animation" measurably
+                // wasn't enough: the Pill only ever visibly caught up on
+                // release instead of tracking the finger. This forces the
+                // update through with zero animation regardless of any
+                // ambient transaction, so the Pill moves the instant the
+                // finger does.
                 let x = clampedDragX(drag.location.x)
-                liveDragX = x
-                if let nearest = closestIndex(toX: x), nearest != selection {
+                let nearest = closestIndex(toX: x)
+                let crossedToNewCell = nearest != nil && nearest != selection
+                if crossedToNewCell {
                     UIImpactFeedbackGenerator(style: .light).impactOccurred()
-                    selection = nearest
+                }
+                var noAnim = Transaction()
+                noAnim.disablesAnimations = true
+                withTransaction(noAnim) {
+                    liveDragX = x
+                    if crossedToNewCell, let nearest {
+                        selection = nearest
+                    }
                 }
             }
             .onEnded { drag in
@@ -229,6 +258,7 @@ public struct LiquidTabBar: View {
     private func cell(index: Int, item: LiquidTabItem) -> some View {
         let isActive = selection == index
         return Button {
+            guard !suppressNextTap else { return }
             withAnimation(.spring(response: 0.18, dampingFraction: 0.82)) {
                 selection = index
             }
