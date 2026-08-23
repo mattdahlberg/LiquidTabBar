@@ -91,7 +91,7 @@ struct LiquidIconView: View {
     var tint: Color = .primary
     var size: CGFloat = 24
     /// Disabled once collapsed (matching the Pill's own hide-when-collapsed
-    /// rule) — collapsed shows only Home, permanently active, so there's
+    /// rule) — collapsed shows only the active tab, permanently active, so there's
     /// never a real "becomes active" transition to animate there anyway.
     var allowsPopAnimation: Bool = true
     /// True outside `.expanded` — a numbered badge shrinks to illegible at
@@ -122,16 +122,26 @@ struct LiquidIconView: View {
                     .scaleEffect(isDragHovering ? peakScale : 1, anchor: .bottomLeading)
                     .animation(hoverAnimation, value: isDragHovering)
                     .offset(x: 9, y: -8)
+                    .transition(indicatorTransition)
             } else if showsDot {
                 Circle()
-                    .fill(Color(red: 29.0 / 255, green: 155.0 / 255, blue: 240.0 / 255))
+                    .fill(LiquidIconView.accent)
                     .frame(width: 7, height: 7)
                     .liquidBounce(trigger: bounceTrigger, peakScale: peakScale, anchor: .bottomLeading)
                     .scaleEffect(isDragHovering ? peakScale : 1, anchor: .bottomLeading)
                     .animation(hoverAnimation, value: isDragHovering)
                     .offset(x: 4, y: -4)
+                    .transition(indicatorTransition)
             }
         }
+        // Both indicators are plain inputs the host app clears once the user
+        // has seen whatever they were flagging, so appearing and disappearing
+        // is the *normal* case, not an edge case — animating it here means a
+        // host can just flip `hasNotification`/`badgeCount` and get the scale-
+        // down-and-vanish for free, without wrapping it in `withAnimation`.
+        .animation(indicatorAnimation, value: showsNumericBadge)
+        .animation(indicatorAnimation, value: showsDot)
+        .animation(indicatorAnimation, value: item.badgeCount)
         .onChange(of: isActive) { _, newValue in
             // A drag's hover already handled by the `isDragHovering`-driven
             // scaleEffect above — only a genuine tap needs the one-shot
@@ -141,16 +151,24 @@ struct LiquidIconView: View {
         }
     }
 
-    // TEST: symmetric ease-in-ease-out for both the hover grow and shrink,
-    // in place of the previous easeOut-up/easeIn-down split. Revert to the
-    // split above if this reads worse.
+    /// X's own notification blue, shared by the dot, the numbered badge, and
+    /// the compose button's default accent.
+    static let accent = Color(red: 29.0 / 255, green: 155.0 / 255, blue: 240.0 / 255)
+
     private var hoverAnimation: Animation {
         .easeInOut(duration: 0.15)
     }
 
-    // Every icon (selected or not) renders at full opacity — only the
-    // filled/outline artwork itself distinguishes the selected one.
-    private var effectiveTint: Color { tint }
+    /// Scale-from-the-corner rather than the default centered scale, so the
+    /// indicator collapses toward the icon it belongs to instead of shrinking
+    /// into empty space beside it.
+    private var indicatorTransition: AnyTransition {
+        .scale(scale: 0.1, anchor: .bottomLeading).combined(with: .opacity)
+    }
+
+    private var indicatorAnimation: Animation {
+        .spring(response: 0.35, dampingFraction: 0.7)
+    }
 
     private var showsNumericBadge: Bool {
         !useCompactBadge && (item.badgeCount ?? 0) > 0
@@ -162,24 +180,50 @@ struct LiquidIconView: View {
 
     @ViewBuilder
     private var iconBody: some View {
+        if let avatarImage = item.avatarImage {
+            avatarBody(avatarImage)
+        } else {
+            glyphBody
+        }
+    }
+
+    /// A user photo fills the icon's frame as a circle. Since a photo has no
+    /// filled/outline variant to signal selection with, the selected state is
+    /// a ring drawn *outside* the image's own bounds (via `.overlay` on the
+    /// clipped circle, stroked at half width so it reads as a hairline at
+    /// this size) rather than any change to the photo itself.
+    private func avatarBody(_ image: Image) -> some View {
+        image
+            .resizable()
+            .scaledToFill()
+            .frame(width: size, height: size)
+            .clipShape(Circle())
+            .overlay {
+                Circle()
+                    .strokeBorder(tint, lineWidth: isVisuallySelected ? 2 : 0)
+            }
+    }
+
+    @ViewBuilder
+    private var glyphBody: some View {
         if isVisuallySelected, let activePath = item.activePath {
             // Real dedicated artwork, once supplied — rendered as-is.
             LiquidIconShape(pathData: activePath, nativeSize: item.iconNativeSize)
-                .fill(effectiveTint, style: FillStyle(eoFill: true))
+                .fill(tint, style: FillStyle(eoFill: true))
         } else if isVisuallySelected, item.thickerActiveStroke {
             // Search: bold outline, not filled.
             let shape = LiquidIconShape(pathData: item.iconPath, nativeSize: item.iconNativeSize)
             shape
-                .fill(effectiveTint, style: FillStyle(eoFill: true))
-                .overlay(shape.stroke(effectiveTint, lineWidth: 1.5))
+                .fill(tint, style: FillStyle(eoFill: true))
+                .overlay(shape.stroke(tint, lineWidth: 1.5))
         } else if isVisuallySelected {
             // Solid filled glyph approximated from the outer contour only,
             // for icons with no dedicated `activePath` artwork.
             LiquidIconShape(pathData: item.iconPath, nativeSize: item.iconNativeSize, renderMode: .solidOuterContour)
-                .fill(effectiveTint)
+                .fill(tint)
         } else {
             LiquidIconShape(pathData: item.iconPath, nativeSize: item.iconNativeSize)
-                .fill(effectiveTint, style: FillStyle(eoFill: true))
+                .fill(tint, style: FillStyle(eoFill: true))
         }
     }
 }
@@ -202,7 +246,10 @@ private struct LiquidBadgeView: View {
             .padding(.horizontal, 4)
             .frame(minWidth: height, minHeight: height)
             .background {
-                Capsule().fill(Color(red: 29.0 / 255, green: 155.0 / 255, blue: 240.0 / 255))
+                Capsule().fill(LiquidIconView.accent)
             }
+            // Without this the pill visibly re-lays-out digit-by-digit as the
+            // count changes; a numeric transition keeps it a single motion.
+            .contentTransition(.numericText())
     }
 }

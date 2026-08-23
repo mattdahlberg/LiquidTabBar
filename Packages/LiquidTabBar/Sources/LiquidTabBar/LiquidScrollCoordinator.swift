@@ -6,7 +6,8 @@ public enum LiquidNavState: Equatable, Sendable {
     case expanded
     /// All items visible, scaled down slightly (a light scroll-down).
     case compact
-    /// Only the first (Home) item remains, pinned to the leading edge.
+    /// Only the active item remains — whichever tab that happens to be —
+    /// pinned to the leading edge as a plain circle.
     case collapsed
 }
 

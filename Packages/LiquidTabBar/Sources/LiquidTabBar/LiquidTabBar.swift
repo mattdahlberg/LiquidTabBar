@@ -2,9 +2,15 @@ import SwiftUI
 import UIKit // bottom safe-area inset lookup in LiquidTabBarOverlay
 
 /// A floating pill tab bar using Apple's real system Liquid Glass material
-/// (`.glassEffect`, configured via `Glass`). The first item (Home) is treated
-/// specially: on a deep scroll-down it's the only item left standing, pinned
-/// to the leading edge in a plain circle, while the rest scale/fade away.
+/// (`.glassEffect`, configured via `Glass`).
+///
+/// Most apps should reach for ``SwiftUI/View/liquidTabBar(selection:items:behavior:tint:glass:showsCompose:onScrollOffsetChange:onCompose:)``
+/// instead, which places this bar (and the compose button) correctly against
+/// the safe area and drives its state from a ``LiquidTabBarBehavior``. Use this
+/// type directly only when you need to position the bar yourself.
+///
+/// In the collapsed state the bar shows a single icon — whichever tab is
+/// currently *active*, not a fixed one — in a plain circle at the leading edge.
 public struct LiquidTabBar: View {
     @Binding var selection: Int
     let items: [LiquidTabItem]
@@ -88,9 +94,37 @@ public struct LiquidTabBar: View {
         glass: Glass = .regular,
         activeHighlight: Color = Color.white.opacity(0.12),
         state: LiquidNavState = .expanded,
+        onCollapsedTap: (() -> Void)? = nil
+    ) {
+        self.init(
+            selection: selection,
+            items: items,
+            tint: tint,
+            glass: glass,
+            activeHighlight: activeHighlight,
+            state: state,
+            onCollapsedTap: onCollapsedTap,
+            isClassic: false,
+            classicBottomSafeAreaInset: 0
+        )
+    }
+
+    /// The classic footer's parameters are overlay plumbing, not a knob worth
+    /// exposing: rendering that footer correctly also depends on the container
+    /// ignoring the bottom safe area and passing the real inset back in, which
+    /// only `LiquidTabBarOverlay` is in a position to do. Kept internal so the
+    /// public initializer stays the pill, and `.classic` is reached the one
+    /// way that actually works — through `behavior:` on the modifier.
+    init(
+        selection: Binding<Int>,
+        items: [LiquidTabItem],
+        tint: Color = .white,
+        glass: Glass = .regular,
+        activeHighlight: Color = Color.white.opacity(0.12),
+        state: LiquidNavState = .expanded,
         onCollapsedTap: (() -> Void)? = nil,
-        isClassic: Bool = false,
-        classicBottomSafeAreaInset: CGFloat = 0
+        isClassic: Bool,
+        classicBottomSafeAreaInset: CGFloat
     ) {
         self._selection = selection
         self.items = items
@@ -107,7 +141,7 @@ public struct LiquidTabBar: View {
     private var isCompact: Bool { state != .expanded }
 
     /// Collapsed state uses equal horizontal/vertical padding so the single
-    /// remaining (Home) cell hugs into a square frame instead of a wide rect.
+    /// remaining (active) cell hugs into a square frame instead of a wide rect.
     /// The 8pt value is chosen so the pre-scale frame (40 + 2*8 = 56) exactly
     /// matches `LiquidComposeButton`'s own pre-scale diameter (20pt icon + 2*18pt
     /// padding = 56), so after the shared 0.86 collapse scale both circles land
@@ -148,7 +182,7 @@ public struct LiquidTabBar: View {
     /// Every cell (not just the active one) is sized to this — a real tab
     /// bar's touch targets are all the same generous size, not shrunk to each
     /// icon's own small footprint. Square in collapsed state so the lone
-    /// remaining (Home) cell forms a true circle rather than a short stadium.
+    /// remaining (active) cell forms a true circle rather than a short stadium.
     private var cellSize: CGSize {
         state == .collapsed ? CGSize(width: 40, height: 40) : CGSize(width: 48, height: 40)
     }
@@ -528,42 +562,70 @@ public struct LiquidComposeButton: View {
     }
 }
 
-/// Hosts the floating bar/FAB over `content`. Takes `navState` as a plain
-/// value parameter, owned as `@State` by the host view and passed straight
-/// through — the same pattern the bar's own drag gesture already relies on
-/// elsewhere in this file, and the one that reliably re-renders.
+/// Hosts the floating bar/FAB over `content`, and owns every piece of state
+/// the chosen ``LiquidTabBarBehavior`` needs.
+///
+/// Scroll accumulation used to live in the *adopting* app — roughly 150 lines
+/// of threshold math a consumer had to copy before any behavior worked. It
+/// lives here now, so `behavior:` is genuinely the only thing an adopter
+/// passes. The state is a set of plain `@State` values driven by a closure
+/// installed into the environment: an `ObservableObject` coordinator reliably
+/// received every scroll update but never re-rendered the bar (confirmed by
+/// instrumentation across several attempts), so this deliberately keeps the
+/// closure-into-`@State` shape that does work.
 private struct LiquidTabBarOverlay<Content: View>: View {
-    let navState: LiquidNavState
     let content: Content
     @Binding var selection: Int
     let items: [LiquidTabItem]
+    var behavior: LiquidTabBarBehavior
     var onScrollOffsetChange: (@Sendable (CGFloat) -> Void)?
     var tint: Color
     var glass: Glass
-    var showCompose: Bool
+    var showsCompose: Bool
     var onCompose: (() -> Void)?
-    var onCollapsedTap: (() -> Void)?
-    /// The `.classic` behavior: renders `LiquidTabBar` as a flush,
-    /// edge-to-edge footer instead of the floating pill — no side margins,
-    /// no `Spacer`-based centering. The glass background itself extends all
-    /// the way to the true bottom edge (like a real system tab bar), while
-    /// the icon row stays padded clear of the home indicator internally —
-    /// see `LiquidTabBar.classicBottomSafeAreaInset`. The FAB gets its own,
-    /// larger lift in this mode (`classicComposeLift`) so it clears the
-    /// now-taller footer with real vertical breathing room above the last
-    /// icon, rather than the icon row shifting over to dodge it.
-    var isClassic: Bool = false
-    /// Drives the `.hideable` behavior's slide off/on-screen. The shrink
-    /// that happens alongside it isn't a separate mechanism — the host view
-    /// gets that for free by also setting `navState = .compact` while
-    /// hiding, reusing `LiquidTabBar`'s own existing, already-proven 0.86
-    /// shrink (the same one `.collapsible` uses) rather than a second,
-    /// parallel scale system. An earlier version *did* add an independent
-    /// `hideScale`/`.scaleEffect` here, tuned separately from `.collapsible`'s
-    /// — it was unreliable (invisible on the bar, over-compounded on the
-    /// FAB) exactly because it duplicated a mechanism that already existed
-    /// and already worked, instead of reusing it.
-    var isHidden: Bool = false
+
+    /// How much of the bar is showing. Only `.collapsible` and `.hideable`
+    /// ever move it off `.expanded` — `.static` and `.classic` never shrink.
+    @State private var navState: LiquidNavState = .expanded
+
+    /// Drives `.hideable`/`.classic`'s slide off/on-screen. The shrink that
+    /// happens alongside it under `.hideable` isn't a separate mechanism —
+    /// it comes from also setting `navState = .compact` while hiding, reusing
+    /// the bar's own existing, already-proven 0.86 shrink (the same one
+    /// `.collapsible` uses) rather than a second, parallel scale system. An
+    /// earlier version *did* add an independent `hideScale`/`.scaleEffect`
+    /// here, tuned separately — it was unreliable (invisible on the bar,
+    /// over-compounded on the FAB) exactly because it duplicated a mechanism
+    /// that already existed and already worked.
+    @State private var isHidden = false
+
+    /// Downward scroll distance accumulated since the last reset — the single
+    /// input every threshold in ``LiquidScrollThresholds`` is compared against.
+    @State private var scrollAccumulator: CGFloat = 0
+    @State private var lastScrollOffset: CGFloat = 0
+
+    /// Set when the bar is restored by something *other* than scrolling (a
+    /// collapsed-icon tap, a tab switch) so the next scroll callback resyncs
+    /// `lastScrollOffset` to wherever the content actually is. Without it that
+    /// callback computes a delta against a stale offset — the content is still
+    /// scrolled deep down when the user taps the collapsed icon — and the huge
+    /// bogus delta re-collapses the bar immediately.
+    @State private var pendingScrollResync = false
+
+    /// Gap between the bar visibly settling at `.compact` and it actually
+    /// sliding away — long enough to read as a genuine two-phase "shrink, then
+    /// slide" rather than blurring into one motion.
+    private let hideDelay: TimeInterval = 0.55
+
+    /// Shared by every scroll-driven shrink/reveal.
+    private let transitionAnimation = Animation.spring(response: 0.42, dampingFraction: 0.82)
+
+    /// Just the slide itself, deliberately slower than `transitionAnimation` —
+    /// a full-width bar traveling off-screen at the shared timing reads as too
+    /// abrupt, while the shrink and reveal are fine at it.
+    private let slideAnimation = Animation.spring(response: 0.6, dampingFraction: 0.82)
+
+    private var isClassic: Bool { behavior.usesClassicFooter }
 
     /// Comfortably larger than any realistic bar height + edge margin +
     /// bottom safe area combined, so it's guaranteed to clear the screen
@@ -585,7 +647,7 @@ private struct LiquidTabBarOverlay<Content: View>: View {
     private let referenceConcentricRadius: CGFloat = 52
 
     /// Margin from the screen edges — used for the bar's leading/trailing/
-    /// bottom insets, the collapsed Home circle's leading corner, and the
+    /// bottom insets, the collapsed circle's leading corner, and the
     /// compose circle's trailing corner.
     private func edgeMargin(for state: LiquidNavState) -> CGFloat {
         referenceConcentricRadius - LiquidTabBar.effectiveCornerRadius(for: state)
@@ -652,9 +714,25 @@ private struct LiquidTabBarOverlay<Content: View>: View {
 
     var body: some View {
         content
-            .environment(\.liquidScrollOffsetHandler, onScrollOffsetChange)
+            .environment(\.liquidScrollOffsetHandler, { offsetY in
+                // Forwarded first so a host that asked for raw offsets still
+                // sees every one, whether or not this behavior reacts to it.
+                onScrollOffsetChange?(offsetY)
+                handleScrollOffset(offsetY)
+            })
             .onAppear {
                 bottomInset = readBottomSafeAreaInset()
+            }
+            .onChange(of: selection) {
+                // Behavior is chosen per view, but this overlay's state is
+                // shared across whatever the host swaps into `content`. Without
+                // this, a `.collapsed` bar left behind by a `.collapsible`
+                // screen would persist onto a `.static` one — which has no
+                // scroll handler of its own to ever correct it.
+                resetBarState()
+            }
+            .onChange(of: behavior) {
+                resetBarState()
             }
             .overlay(alignment: .bottom) {
                 if isClassic {
@@ -664,7 +742,6 @@ private struct LiquidTabBarOverlay<Content: View>: View {
                         tint: tint,
                         glass: glass,
                         state: navState,
-                        onCollapsedTap: onCollapsedTap,
                         isClassic: true,
                         classicBottomSafeAreaInset: bottomInset
                     )
@@ -680,7 +757,7 @@ private struct LiquidTabBarOverlay<Content: View>: View {
                             tint: tint,
                             glass: glass,
                             state: navState,
-                            onCollapsedTap: onCollapsedTap
+                            onCollapsedTap: expandAndReset
                         )
                         Spacer(minLength: 0)
                     }
@@ -690,73 +767,266 @@ private struct LiquidTabBarOverlay<Content: View>: View {
                 }
             }
             .overlay(alignment: .bottomTrailing) {
-                if showCompose, let onCompose {
+                if showsCompose, let onCompose {
                     LiquidComposeButton(isCompact: composeIsCompact, action: onCompose)
                         .padding(.trailing, composeEdgeMargin)
                         .padding(.bottom, composeEdgeMargin - bottomInset + composeBottomLift)
                         .transition(.scale(scale: 0.4).combined(with: .opacity))
                 }
             }
-            .animation(.spring(response: 0.4, dampingFraction: 0.8), value: showCompose)
+            .animation(.spring(response: 0.4, dampingFraction: 0.8), value: showsCompose)
+    }
+
+    // MARK: - Scroll behavior
+
+    /// Restores the bar to its resting state without letting the next scroll
+    /// callback immediately undo it.
+    private func expandAndReset() {
+        pendingScrollResync = true
+        scrollAccumulator = 0
+        revealAccumulator = 0
+        withAnimation(transitionAnimation) {
+            navState = .expanded
+            isHidden = false
+        }
+    }
+
+    /// Same as ``expandAndReset()``, but also drops the remembered scroll
+    /// offset — used when the *content itself* changes underneath the bar
+    /// (a tab switch), where the previous view's offset means nothing.
+    private func resetBarState() {
+        lastScrollOffset = 0
+        expandAndReset()
+    }
+
+    private func handleScrollOffset(_ offsetY: CGFloat) {
+        if pendingScrollResync {
+            lastScrollOffset = offsetY
+            pendingScrollResync = false
+            return
+        }
+
+        let delta = offsetY - lastScrollOffset
+        lastScrollOffset = offsetY
+
+        switch behavior {
+        case .static:
+            break
+        case .collapsible:
+            handleCollapsibleScroll(offsetY: offsetY, delta: delta)
+        case .hideable:
+            handleHideableScroll(offsetY: offsetY, delta: delta)
+        case .classic:
+            handleClassicScroll(offsetY: offsetY, delta: delta)
+        }
+    }
+
+    /// Upward distance accumulated since the bar hid, reset by any downward
+    /// movement. Gates revealing, so the settle at the end of a downward fling
+    /// can't bring the bar straight back — see ``LiquidScrollThresholds/reveal``.
+    @State private var revealAccumulator: CGFloat = 0
+
+    /// Whether this callback's upward movement is enough to bring a hidden bar
+    /// back. Only meaningful while `isHidden`; callers reset the accumulator
+    /// whenever the bar's hidden state changes.
+    private func shouldReveal(delta: CGFloat) -> Bool {
+        guard delta < 0 else {
+            revealAccumulator = 0
+            return false
+        }
+        revealAccumulator -= delta
+        return revealAccumulator >= LiquidScrollThresholds.reveal
+    }
+
+    /// Folds the raw offset into `scrollAccumulator` — shared by all three
+    /// scroll-reactive behaviors, which differ only in what they do with the
+    /// result.
+    private func accumulate(offsetY: CGFloat, delta: CGFloat) {
+        if offsetY <= LiquidScrollThresholds.top {
+            scrollAccumulator = 0
+        } else if delta > 0 {
+            scrollAccumulator += delta
+        } else if delta < -LiquidScrollThresholds.upwardReset {
+            scrollAccumulator = 0
+        }
+    }
+
+    private func handleCollapsibleScroll(offsetY: CGFloat, delta: CGFloat) {
+        // While fully collapsed, *any* upward motion snaps straight back to
+        // expanded — even a slow drag that would never cross `upwardReset`.
+        if navState == .collapsed, delta < 0 {
+            scrollAccumulator = 0
+            withAnimation(transitionAnimation) {
+                navState = .expanded
+            }
+            return
+        }
+
+        accumulate(offsetY: offsetY, delta: delta)
+
+        let newState: LiquidNavState
+        if scrollAccumulator > LiquidScrollThresholds.collapse {
+            newState = .collapsed
+        } else if scrollAccumulator > LiquidScrollThresholds.compact {
+            newState = .compact
+        } else {
+            newState = .expanded
+        }
+
+        guard newState != navState else { return }
+        withAnimation(transitionAnimation) {
+            navState = newState
+        }
+    }
+
+    /// Hiding has to read as two phases — shrink to `.compact` while still
+    /// fully on-screen, *then* slide away — because animating both at once
+    /// leaves the shrink invisible: they share one window, and the bar ends it
+    /// off-screen with no resting state left to compare against.
+    ///
+    /// The delay lives in the *animation*, not in the state change:
+    /// `isHidden` is set synchronously alongside `navState`, and only its
+    /// animation is deferred by `hideDelay`. Two earlier versions instead
+    /// deferred the state change itself — `DispatchQueue.asyncAfter`, then
+    /// `.task(id:)` — and both left the bar permanently stuck at `.compact`,
+    /// never sliding. This overlay is rebuilt on every render of whatever
+    /// hosts it, so anything that has to survive a delay *outside* the view
+    /// update cycle is fighting that churn.
+    ///
+    /// Keeping the state change synchronous also deletes an entire class of
+    /// bug rather than working around it. When `isHidden` lagged, it couldn't
+    /// be used to gate retriggering — one gesture fires dozens of callbacks
+    /// (fling deceleration alone), every one arriving while `isHidden` was
+    /// still stale, each looking like a fresh decision that rescheduled the
+    /// pending step so it could never fire. That needed a separate "intent"
+    /// flag plus a sequence ID to suppress superseded steps. With no lag,
+    /// `isHidden` gates itself and both are gone.
+    ///
+    /// Reversal stays correct for free: revealing sets `isHidden = false` on
+    /// an undelayed animation, which supersedes the pending delayed one before
+    /// it ever starts moving.
+    private func handleHideableScroll(offsetY: CGFloat, delta: CGFloat) {
+        // Nothing is left on-screen to tap while hidden, unlike `.collapsible`'s
+        // collapsed circle, so scrolling up is the only way back — but it has
+        // to be deliberate enough to not trip on a fling's settle.
+        if isHidden {
+            guard shouldReveal(delta: delta) else { return }
+            scrollAccumulator = 0
+            revealAccumulator = 0
+            withAnimation(transitionAnimation) {
+                isHidden = false
+                navState = .expanded
+            }
+            return
+        }
+
+        accumulate(offsetY: offsetY, delta: delta)
+
+        let shouldHide = scrollAccumulator > LiquidScrollThresholds.hide
+        guard shouldHide != isHidden else { return }
+
+        revealAccumulator = 0
+        withAnimation(transitionAnimation) {
+            navState = .compact
+        }
+        withAnimation(slideAnimation.delay(hideDelay)) {
+            isHidden = true
+        }
+    }
+
+    /// `.hideable`'s mechanism minus the shrink phase — the footer never
+    /// touches `navState`, it just slides. A full-width bar sliding away is
+    /// plainly visible on its own, so the two-phase trick isn't needed; and
+    /// with no delayed step there's nothing for `targetHidden`'s retriggering
+    /// guard to protect against, since `isHidden` updates synchronously in the
+    /// same transaction that decides to change it.
+    private func handleClassicScroll(offsetY: CGFloat, delta: CGFloat) {
+        if isHidden {
+            guard shouldReveal(delta: delta) else { return }
+            scrollAccumulator = 0
+            revealAccumulator = 0
+            withAnimation(slideAnimation) {
+                isHidden = false
+            }
+            return
+        }
+
+        accumulate(offsetY: offsetY, delta: delta)
+
+        guard scrollAccumulator > LiquidScrollThresholds.hide else { return }
+        revealAccumulator = 0
+        withAnimation(slideAnimation) {
+            isHidden = true
+        }
     }
 }
 
 public extension View {
-    /// Overlays a floating `LiquidTabBar` that reacts to scroll offsets
-    /// reported by any `LiquidScrollView` inside `content`, plus an optional
-    /// compose FAB. Expanded/compact, the bar is centered and the FAB floats
-    /// above its trailing edge; once collapsed, the bar (now just Home) sits
-    /// in the bottom-leading corner and the FAB drops to the bottom-trailing
-    /// corner — both at the same margin the iOS dock uses from the screen edges.
+    /// Overlays a floating Liquid Glass tab bar, plus an optional compose
+    /// button, on top of this view.
     ///
-    /// - Parameter navState: a plain `@State` in your root view — flip it in
-    ///   response to `onScrollOffsetChange`.
-    /// - Parameter onScrollOffsetChange: called with the vertical scroll
-    ///   offset reported by any `LiquidScrollView` inside `content`; turn
-    ///   this into a `LiquidNavState` and write it back to `navState`.
-    /// - Parameter glass: the real system `Glass` configuration (`.regular`/`.clear`,
-    ///   `.tint(_:)`, `.interactive()`) applied to the bar's material.
-    /// - Parameter showCompose: whether the compose FAB is currently visible (e.g. only on Home).
-    /// - Parameter onCollapsedTap: called when the collapsed bar's single
-    ///   (active-tab) icon is tapped — use it to flip `navState` back to
-    ///   `.expanded` and reset whatever scroll-accumulation drove it to
-    ///   `.collapsed`, so the cycle can happen again.
-    /// - Parameter isHidden: the `.hideable` behavior — when true, the bar
-    ///   and FAB translate straight down off-screen as a unit (no size or
-    ///   shape change, unlike `.collapsible`); when false they're back in
-    ///   place. Independent of `navState` — a tab could in principle drive
-    ///   both at once, though no current behavior does.
-    /// - Parameter isClassic: the `.classic` behavior — renders the bar as a
-    ///   plain, edge-to-edge fixed footer instead of the floating pill. Not
-    ///   meant to be freely combined with `.collapsible`'s `navState`
-    ///   shrinking (the classic footer never shrinks), but composes fine
-    ///   with `.hideable`'s `isHidden` slide.
+    /// Everything except `selection` and `items` has a neutral default, so the
+    /// minimum adoption is one line and opts you into nothing:
+    ///
+    /// ```swift
+    /// MyView()
+    ///     .liquidTabBar(selection: $selectedTab, items: tabs)
+    /// ```
+    ///
+    /// That gives a `.static` bar — it renders and responds to taps, and never
+    /// moves on its own. Scroll reactivity is something you turn on explicitly,
+    /// per view, by passing a different ``LiquidTabBarBehavior``:
+    ///
+    /// ```swift
+    /// MyFeed()
+    ///     .liquidTabBar(selection: $selectedTab, items: tabs, behavior: .collapsible)
+    /// ```
+    ///
+    /// Scroll-reactive behaviors need the content to report its offset, which
+    /// means using ``LiquidScrollView`` (a drop-in `ScrollView` replacement)
+    /// somewhere inside this view. `.static` works with any content at all.
+    ///
+    /// Different screens can each pass whatever behavior suits them — nothing
+    /// here is tied to a particular tab, icon, or view, and the bar resets
+    /// itself to its resting state whenever `selection` or `behavior` changes.
+    ///
+    /// - Parameters:
+    ///   - selection: the index of the active tab, into `items`.
+    ///   - items: the tabs to draw — artwork plus any unread indicators.
+    ///   - behavior: how the bar reacts to scrolling. Defaults to `.static`.
+    ///   - tint: the icon color.
+    ///   - glass: the system `Glass` configuration (`.regular`/`.clear`,
+    ///     `.tint(_:)`, `.interactive()`) applied to the bar's material. Some
+    ///     tint is usually worth keeping — plain `.regular` is fully
+    ///     backdrop-adaptive and can wash out light icons over bright content.
+    ///   - showsCompose: whether the compose button is visible. Only ever
+    ///     shown when `onCompose` is also supplied, so leaving `onCompose`
+    ///     `nil` means no compose button regardless; use this to hide it on
+    ///     some screens while keeping the same action wired up.
+    ///   - onScrollOffsetChange: optional raw vertical scroll offset, if you
+    ///     want it for something of your own. Purely a passthrough — the
+    ///     chosen `behavior` is driven internally either way.
+    ///   - onCompose: the compose button's action. Omit for no compose button.
     func liquidTabBar(
         selection: Binding<Int>,
         items: [LiquidTabItem],
-        navState: LiquidNavState,
-        onScrollOffsetChange: (@Sendable (CGFloat) -> Void)? = nil,
+        behavior: LiquidTabBarBehavior = .static,
         tint: Color = .white,
         glass: Glass = .regular,
-        showCompose: Bool = true,
-        onCollapsedTap: (() -> Void)? = nil,
-        isHidden: Bool = false,
-        isClassic: Bool = false,
+        showsCompose: Bool = true,
+        onScrollOffsetChange: (@Sendable (CGFloat) -> Void)? = nil,
         onCompose: (() -> Void)? = nil
     ) -> some View {
         LiquidTabBarOverlay(
-            navState: navState,
             content: self,
             selection: selection,
             items: items,
+            behavior: behavior,
             onScrollOffsetChange: onScrollOffsetChange,
             tint: tint,
             glass: glass,
-            showCompose: showCompose,
-            onCompose: onCompose,
-            onCollapsedTap: onCollapsedTap,
-            isClassic: isClassic,
-            isHidden: isHidden
+            showsCompose: showsCompose,
+            onCompose: onCompose
         )
     }
 }
