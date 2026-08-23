@@ -9,14 +9,34 @@ import LiquidTabBar
 /// Coordinates tab selection and hosts the floating `LiquidTabBar` over the
 /// active tab's scrollable content.
 struct ControlView: View {
-    /// Demo-only switch between the two behaviors built so far — not part
-    /// of the package's own API. `LiquidTabBar` itself never assumes which
-    /// behavior any given tab should use (see the "developer chooses freely,
-    /// never tied to icon or view" principle); this just picks one for this
-    /// screen to showcase at a time, since showing both `navState`-driven
-    /// shrinking and `isHidden`-driven sliding at once would look broken.
-    private enum DemoBehavior { case collapsible, hideable, classic }
-    private let activeBehavior: DemoBehavior = .classic
+    /// Demo-only per-tab configuration — not part of the package's own API.
+    /// `LiquidTabBar` itself never assumes which behavior or FAB visibility
+    /// any given tab should use (the "developer chooses freely, never tied
+    /// to icon or view" principle), so this demo now shows that off
+    /// directly: every tab picks its own behavior and FAB visibility
+    /// independently, rather than one behavior applying to the whole screen.
+    /// `.static` is the one behavior with no dedicated handler at all — it's
+    /// just the bar's natural resting state (`navState == .expanded`,
+    /// `isBarHidden == false`) with scroll offset ignored entirely, so
+    /// nothing ever moves it away from that.
+    private enum DemoBehavior { case `static`, collapsible, hideable, classic }
+
+    private struct TabBarConfig {
+        let behavior: DemoBehavior
+        let showsCompose: Bool
+    }
+
+    /// Home / Search / Notifications / Chat / Account, in `tabs` order below.
+    private let tabBarConfigs: [TabBarConfig] = [
+        TabBarConfig(behavior: .collapsible, showsCompose: true),
+        TabBarConfig(behavior: .static, showsCompose: false),
+        TabBarConfig(behavior: .hideable, showsCompose: false),
+        TabBarConfig(behavior: .hideable, showsCompose: true),
+        TabBarConfig(behavior: .classic, showsCompose: true)
+    ]
+
+    private var activeBehavior: DemoBehavior { tabBarConfigs[selectedTab].behavior }
+    private var showCompose: Bool { tabBarConfigs[selectedTab].showsCompose }
 
     @State private var navState: LiquidNavState = .expanded
     @State private var isBarHidden = false
@@ -112,12 +132,34 @@ struct ControlView: View {
                 handleScrollOffset(offsetY)
             },
             glass: glass,
-            showCompose: selectedTab == 0,
+            showCompose: showCompose,
             onCollapsedTap: expandAndReset,
             isHidden: isBarHidden,
             isClassic: activeBehavior == .classic
         ) {
             // Compose/post action — wire up when the mockup defines the flow.
+        }
+        .onChange(of: selectedTab) {
+            resetBarState()
+        }
+    }
+
+    /// Each tab's behavior owns `navState`/`isBarHidden` independently, but
+    /// they're the same shared `@State` underneath — without this, switching
+    /// tabs could carry over e.g. a `.collapsed` `navState` left by Home into
+    /// Search's `.static` bar, which has no scroll handler of its own to ever
+    /// correct it. Run on every tab change so each tab's bar always starts
+    /// from its natural resting state, regardless of what the previous tab
+    /// left behind.
+    private func resetBarState() {
+        scrollAccumulator = 0
+        lastScrollOffset = 0
+        pendingScrollResync = false
+        targetHidden = false
+        hideSequenceID += 1
+        withAnimation(transitionAnimation) {
+            navState = .expanded
+            isBarHidden = false
         }
     }
 
@@ -140,6 +182,8 @@ struct ControlView: View {
         lastScrollOffset = offsetY
 
         switch activeBehavior {
+        case .static:
+            break
         case .collapsible:
             handleCollapsibleScroll(offsetY: offsetY, delta: delta)
         case .hideable:

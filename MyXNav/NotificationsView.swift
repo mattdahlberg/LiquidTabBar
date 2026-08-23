@@ -10,7 +10,7 @@ struct NotificationsView: View {
     var body: some View {
         LiquidScrollView {
             LazyVStack(spacing: 0) {
-                ForEach(0..<18, id: \.self) { index in
+                ForEach(0..<30, id: \.self) { index in
                     SkeletonRow(seed: index + 200)
                     FeedSeparator()
                 }
