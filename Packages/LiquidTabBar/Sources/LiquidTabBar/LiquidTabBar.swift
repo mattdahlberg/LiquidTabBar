@@ -376,28 +376,33 @@ extension LiquidTabBar {
 public struct LiquidComposeButton: View {
     var accent: Color
     var iconTint: Color
-    let state: LiquidNavState
+    /// True whenever the bar isn't showing its full expanded look — either
+    /// `.collapsible` has shrunk it (`navState != .expanded`) or `.hideable`
+    /// has hidden it (`isHidden`). Either way the FAB gives the same single
+    /// response: scale down and settle into the bottom-trailing corner. A
+    /// plain `Bool` rather than `LiquidNavState` since the FAB never actually
+    /// distinguished compact from collapsed — only expanded vs. not — and
+    /// this keeps it decoupled from a bar-specific state model that
+    /// `.hideable` has no other reason to depend on.
+    var isCompact: Bool
     var action: () -> Void
 
     public init(
         accent: Color = Color(red: 29.0 / 255, green: 155.0 / 255, blue: 240.0 / 255),
         iconTint: Color = .white,
-        state: LiquidNavState = .expanded,
+        isCompact: Bool = false,
         action: @escaping () -> Void
     ) {
         self.accent = accent
         self.iconTint = iconTint
-        self.state = state
+        self.isCompact = isCompact
         self.action = action
     }
 
-    /// 15pt at expanded (unchanged — 20 + 2*15 = 50pt) vs 18pt otherwise
-    /// (20 + 2*18 = 56pt, landing on ~48pt after the 0.86 collapse scale,
-    /// matching `LiquidTabBar`'s own collapsed circle). Only the non-expanded
-    /// pre-scale size changes here — the full-size expanded FAB stays exactly
-    /// as it was, since only the collapsed/compact touch-target size was
-    /// ever in question.
-    private var iconPadding: CGFloat { state == .expanded ? 15 : 18 }
+    /// 15pt at full size (unchanged — 20 + 2*15 = 50pt) vs 18pt compact
+    /// (20 + 2*18 = 56pt, landing on ~48pt after the 0.86 scale, matching
+    /// `LiquidTabBar`'s own collapsed circle).
+    private var iconPadding: CGFloat { isCompact ? 18 : 15 }
 
     public var body: some View {
         Button(action: action) {
@@ -409,7 +414,7 @@ public struct LiquidComposeButton: View {
         .buttonStyle(.plain)
         .glassEffect(.regular.tint(accent).interactive(), in: Circle())
         .fixedSize()
-        .scaleEffect(state == .expanded ? 1 : 0.86, anchor: .trailing)
+        .scaleEffect(isCompact ? 0.86 : 1, anchor: .trailing)
     }
 }
 
@@ -428,6 +433,22 @@ private struct LiquidTabBarOverlay<Content: View>: View {
     var showCompose: Bool
     var onCompose: (() -> Void)?
     var onCollapsedTap: (() -> Void)?
+    /// Drives the `.hideable` behavior's slide off/on-screen. The shrink
+    /// that happens alongside it isn't a separate mechanism — the host view
+    /// gets that for free by also setting `navState = .compact` while
+    /// hiding, reusing `LiquidTabBar`'s own existing, already-proven 0.86
+    /// shrink (the same one `.collapsible` uses) rather than a second,
+    /// parallel scale system. An earlier version *did* add an independent
+    /// `hideScale`/`.scaleEffect` here, tuned separately from `.collapsible`'s
+    /// — it was unreliable (invisible on the bar, over-compounded on the
+    /// FAB) exactly because it duplicated a mechanism that already existed
+    /// and already worked, instead of reusing it.
+    var isHidden: Bool = false
+
+    /// Comfortably larger than any realistic bar height + edge margin +
+    /// bottom safe area combined, so it's guaranteed to clear the screen
+    /// entirely rather than being tuned to an exact device-specific value.
+    private let hiddenOffset: CGFloat = 250
 
     /// Calibrated once from the expanded state's own hand-tuned 20pt
     /// margin: referenceConcentricRadius = 20 (that margin) + 32 (the
@@ -452,6 +473,19 @@ private struct LiquidTabBarOverlay<Content: View>: View {
     /// Extra lift so the compose FAB floats above the wide expanded/compact
     /// bar; not needed once the bar has collapsed down to its own corner.
     private let composeFloatingLift: CGFloat = 80
+
+    /// The FAB's one consistent response to *either* behavior shrinking or
+    /// hiding the bar: scale down and settle into the bottom-trailing
+    /// corner — never off-screen with the bar itself, even under
+    /// `.hideable`. `isHidden` is treated the same as `navState == .collapsed`
+    /// for exactly this reason.
+    private var composeIsCompact: Bool { navState != .expanded || isHidden }
+    private var composeEdgeMargin: CGFloat {
+        edgeMargin(for: isHidden ? .collapsed : navState)
+    }
+    private var composeBottomLift: CGFloat {
+        (navState == .collapsed || isHidden) ? 0 : composeFloatingLift
+    }
 
     /// The real bottom safe-area inset, read directly from the key window.
     /// Wrapping `content` in a `GeometryReader` to get this same value instead
@@ -496,12 +530,13 @@ private struct LiquidTabBarOverlay<Content: View>: View {
                 }
                 .padding(.horizontal, edgeMargin(for: navState))
                 .padding(.bottom, edgeMargin(for: navState) - bottomInset)
+                .offset(y: isHidden ? hiddenOffset : 0)
             }
             .overlay(alignment: .bottomTrailing) {
                 if showCompose, let onCompose {
-                    LiquidComposeButton(state: navState, action: onCompose)
-                        .padding(.trailing, edgeMargin(for: navState))
-                        .padding(.bottom, edgeMargin(for: navState) - bottomInset + (navState == .collapsed ? 0 : composeFloatingLift))
+                    LiquidComposeButton(isCompact: composeIsCompact, action: onCompose)
+                        .padding(.trailing, composeEdgeMargin)
+                        .padding(.bottom, composeEdgeMargin - bottomInset + composeBottomLift)
                         .transition(.scale(scale: 0.4).combined(with: .opacity))
                 }
             }
@@ -529,6 +564,11 @@ public extension View {
     ///   (active-tab) icon is tapped — use it to flip `navState` back to
     ///   `.expanded` and reset whatever scroll-accumulation drove it to
     ///   `.collapsed`, so the cycle can happen again.
+    /// - Parameter isHidden: the `.hideable` behavior — when true, the bar
+    ///   and FAB translate straight down off-screen as a unit (no size or
+    ///   shape change, unlike `.collapsible`); when false they're back in
+    ///   place. Independent of `navState` — a tab could in principle drive
+    ///   both at once, though no current behavior does.
     func liquidTabBar(
         selection: Binding<Int>,
         items: [LiquidTabItem],
@@ -538,6 +578,7 @@ public extension View {
         glass: Glass = .regular,
         showCompose: Bool = true,
         onCollapsedTap: (() -> Void)? = nil,
+        isHidden: Bool = false,
         onCompose: (() -> Void)? = nil
     ) -> some View {
         LiquidTabBarOverlay(
@@ -550,7 +591,8 @@ public extension View {
             glass: glass,
             showCompose: showCompose,
             onCompose: onCompose,
-            onCollapsedTap: onCollapsedTap
+            onCollapsedTap: onCollapsedTap,
+            isHidden: isHidden
         )
     }
 }

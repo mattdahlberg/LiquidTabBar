@@ -9,12 +9,23 @@ import LiquidTabBar
 /// Coordinates tab selection and hosts the floating `LiquidTabBar` over the
 /// active tab's scrollable content.
 struct ControlView: View {
+    /// Demo-only switch between the two behaviors built so far — not part
+    /// of the package's own API. `LiquidTabBar` itself never assumes which
+    /// behavior any given tab should use (see the "developer chooses freely,
+    /// never tied to icon or view" principle); this just picks one for this
+    /// screen to showcase at a time, since showing both `navState`-driven
+    /// shrinking and `isHidden`-driven sliding at once would look broken.
+    private enum DemoBehavior { case collapsible, hideable }
+    private let activeBehavior: DemoBehavior = .hideable
+
     @State private var navState: LiquidNavState = .expanded
+    @State private var isBarHidden = false
     @State private var selectedTab = 0
 
-    /// Raw scroll-offset accumulation, turned into `navState` by
-    /// `handleScrollOffset(_:)` below — owned directly as `@State` on this
-    /// view, with no intermediate class or `EnvironmentObject`.
+    /// Raw scroll-offset accumulation, turned into `navState`/`isBarHidden`
+    /// by `handleScrollOffset(_:)` below — owned directly as `@State` on
+    /// this view, with no intermediate class or `EnvironmentObject`. Shared
+    /// across both behaviors since only one is ever active at a time.
     @State private var scrollAccumulator: CGFloat = 0
     @State private var lastScrollOffset: CGFloat = 0
     /// Set by `expandAndReset()` so the *next* scroll callback resyncs
@@ -33,6 +44,10 @@ struct ControlView: View {
     /// window before flipping to fully collapsed — more scrolling has to
     /// happen while compact, which reads as that state simply lasting longer.
     private let collapseDistance: CGFloat = 220
+    /// How far the user has to scroll down before `.hideable` slides the
+    /// bar off-screen — no intermediate "compact" stage to dwell in like
+    /// `.collapsible` has, so a single moderate threshold is enough.
+    private let hideDistance: CGFloat = 80
 
     /// Plain `.regular` glass is fully backdrop-adaptive — over a bright
     /// image (including mid-animation while passing over one, not just
@@ -48,6 +63,17 @@ struct ControlView: View {
     /// mid-transition than the near-instant collapsed→expanded snap does),
     /// accepted here as a rare edge case rather than chasing full elimination.
     private let glass: Glass = .regular.tint(Color.black.opacity(0.35))
+
+    /// The one animation every scroll-driven transition in both behaviors
+    /// shares — `.hideable` reuses this rather than its own tuned springs,
+    /// since introducing separate hide/reveal timings turned out to be
+    /// solving the wrong problem (see `handleHideableScroll` below).
+    private let transitionAnimation = Animation.spring(response: 0.42, dampingFraction: 0.82)
+    /// Just the second half of `.hideable`'s hide sequence — the bar
+    /// sliding fully off-screen once already shrunk to `.compact`. Slower
+    /// than `transitionAnimation` by request; the shrink and reveal keep
+    /// the shared timing, only this slide got called out as too quick.
+    private let hideSlideAnimation = Animation.spring(response: 0.6, dampingFraction: 0.82)
 
     private let tabs: [LiquidTabItem] = [
         LiquidTabItem(iconPath: LiquidTabIcons.home, hasNotification: true),
@@ -87,7 +113,8 @@ struct ControlView: View {
             },
             glass: glass,
             showCompose: selectedTab == 0,
-            onCollapsedTap: expandAndReset
+            onCollapsedTap: expandAndReset,
+            isHidden: isBarHidden
         ) {
             // Compose/post action — wire up when the mockup defines the flow.
         }
@@ -96,7 +123,7 @@ struct ControlView: View {
     private func expandAndReset() {
         pendingScrollResync = true
         scrollAccumulator = 0
-        withAnimation(.spring(response: 0.42, dampingFraction: 0.82)) {
+        withAnimation(transitionAnimation) {
             navState = .expanded
         }
     }
@@ -111,13 +138,22 @@ struct ControlView: View {
         let delta = offsetY - lastScrollOffset
         lastScrollOffset = offsetY
 
+        switch activeBehavior {
+        case .collapsible:
+            handleCollapsibleScroll(offsetY: offsetY, delta: delta)
+        case .hideable:
+            handleHideableScroll(offsetY: offsetY, delta: delta)
+        }
+    }
+
+    private func handleCollapsibleScroll(offsetY: CGFloat, delta: CGFloat) {
         // While fully collapsed, any upward motion at all — even a slow,
         // small-delta drag that would never cross `upwardResetThreshold` —
         // should snap straight back to expanded, rather than requiring a
         // decisive upward flick before it registers.
         if navState == .collapsed, delta < 0 {
             scrollAccumulator = 0
-            withAnimation(.spring(response: 0.42, dampingFraction: 0.82)) {
+            withAnimation(transitionAnimation) {
                 navState = .expanded
             }
             return
@@ -141,8 +177,96 @@ struct ControlView: View {
         }
 
         guard newState != navState else { return }
-        withAnimation(.spring(response: 0.42, dampingFraction: 0.82)) {
+        withAnimation(transitionAnimation) {
             navState = newState
+        }
+    }
+
+    /// The *intended* hidden/visible state, updated the instant a decision
+    /// is made — unlike `isBarHidden`, which lags behind by `hideDelay`
+    /// while hiding. Retriggering must be gated on this, not on
+    /// `isBarHidden`: a single scroll gesture fires many callbacks (fling
+    /// deceleration alone easily produces dozens), and every one of them
+    /// arrives while `isBarHidden` is still `false` mid-delay. Comparing
+    /// against `isBarHidden` there meant *every one* of those callbacks
+    /// looked like a fresh decision, re-scheduling the delayed step from
+    /// that new moment each time — so as long as any scroll noise kept
+    /// arriving within any given `hideDelay` window, the pending hide could
+    /// never survive long enough to fire at all. `targetHidden` reflects
+    /// the decision immediately, so a second callback repeating the same
+    /// decision is correctly seen as a no-op instead of a new one.
+    @State private var targetHidden = false
+    /// Bumped every time a hide/reveal decision is made, so a scheduled
+    /// (delayed) step from an *earlier* decision can tell it's been
+    /// superseded and skip itself — see `handleHideableScroll` below.
+    @State private var hideSequenceID = 0
+    /// Gap between the bar visibly settling at `.compact` and it actually
+    /// sliding away — long enough to read as a genuine two-phase "shrink,
+    /// then slide" rather than blurring into one motion.
+    private let hideDelay: TimeInterval = 0.55
+
+    /// `navState = .compact` reuses `LiquidTabBar`'s own existing,
+    /// already-proven 0.86 scale (the exact one `.collapsible` uses) for the
+    /// shrink, rather than a separate scale system — but setting it in the
+    /// *same* transaction as `isHidden = true` turned out to still be
+    /// invisible: both were animating over the same ~0.4s window, and since
+    /// the bar ends that window fully off-screen, there's no resting state
+    /// left to visually compare against — unlike the FAB, which stays
+    /// on-screen and so shows its shrink just fine. The shrink has to
+    /// actually *finish while still visible* to read as an effect at all,
+    /// so hiding is now sequenced: shrink to `.compact` first (a real,
+    /// standalone phase, on-screen the whole time — exactly what
+    /// `.collapsible` itself looks like), then slide the already-shrunk bar
+    /// away after `hideDelay`. Revealing has no such problem (the resting
+    /// state afterward is fully visible and expanded), so it stays simultaneous.
+    private func handleHideableScroll(offsetY: CGFloat, delta: CGFloat) {
+        // Mirrors `.collapsible`'s own "any upward motion snaps back
+        // immediately" behavior — while hidden, there's nothing on-screen
+        // left to tap (unlike the collapsed circle), so a decisive reveal
+        // on the very first sign of upward scroll is the only way back.
+        if isBarHidden, delta < 0 {
+            scrollAccumulator = 0
+            targetHidden = false
+            hideSequenceID += 1
+            withAnimation(transitionAnimation) {
+                isBarHidden = false
+                navState = .expanded
+            }
+            return
+        }
+
+        if offsetY <= topThreshold {
+            scrollAccumulator = 0
+        } else if delta > 0 {
+            scrollAccumulator += delta
+        } else if delta < -upwardResetThreshold {
+            scrollAccumulator = 0
+        }
+
+        let shouldHide = scrollAccumulator > hideDistance
+        guard shouldHide != targetHidden else { return }
+        targetHidden = shouldHide
+        hideSequenceID += 1
+
+        if shouldHide {
+            withAnimation(transitionAnimation) {
+                navState = .compact
+            }
+            let myID = hideSequenceID
+            DispatchQueue.main.asyncAfter(deadline: .now() + hideDelay) {
+                // A reveal (or another hide) came in before this fired —
+                // that later action already owns the bar's state, so this
+                // stale step just does nothing.
+                guard self.hideSequenceID == myID else { return }
+                withAnimation(self.hideSlideAnimation) {
+                    self.isBarHidden = true
+                }
+            }
+        } else {
+            withAnimation(transitionAnimation) {
+                isBarHidden = false
+                navState = .expanded
+            }
         }
     }
 }
