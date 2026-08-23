@@ -34,14 +34,20 @@ struct ControlView: View {
     /// happen while compact, which reads as that state simply lasting longer.
     private let collapseDistance: CGFloat = 220
 
-    /// Plain `.regular` glass is fully backdrop-adaptive — over a very
-    /// bright image it can shift light enough to wash out the white icons
-    /// almost entirely. A dark tint (e.g. `.regular.tint(Color.black.opacity(0.5))`)
-    /// keeps it stable regardless of backdrop, matching how `LiquidComposeButton`
-    /// already anchors its own appearance with an accent tint — but against
-    /// this app's own dark timeline it reads as too heavy/opaque most of the
-    /// time. If your own content skews brighter, swap in a tint here instead.
-    private let glass: Glass = .regular
+    /// Plain `.regular` glass is fully backdrop-adaptive — over a bright
+    /// image (including mid-animation while passing over one, not just
+    /// while resting on it) it shifts light enough to wash out the white
+    /// icons almost entirely. `Glass` has no other lever for this (checked
+    /// the SDK interface directly — `.regular`/`.clear`/`.identity`,
+    /// `.tint(_:)`, and `.interactive()` are the entire public API), so some
+    /// amount of tint is the only way to stop it. `0.55` fully eliminated it
+    /// but read as too heavy/opaque against this app's own dark timeline;
+    /// `0.35` is the settled middle ground — it still washes out slightly on
+    /// slow scroll-downs specifically (the longer expanded→compact→collapsed
+    /// animation gives the material a wider window to catch a bright image
+    /// mid-transition than the near-instant collapsed→expanded snap does),
+    /// accepted here as a rare edge case rather than chasing full elimination.
+    private let glass: Glass = .regular.tint(Color.black.opacity(0.35))
 
     private let tabs: [LiquidTabItem] = [
         LiquidTabItem(iconPath: LiquidTabIcons.home, hasNotification: true),
