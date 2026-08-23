@@ -34,6 +34,13 @@ struct ControlView: View {
     /// happen while compact, which reads as that state simply lasting longer.
     private let collapseDistance: CGFloat = 220
 
+    /// Plain `.regular` glass is fully backdrop-adaptive — over a very
+    /// bright image it can shift light enough to wash out the white icons
+    /// almost entirely. A dark tint (e.g. `.regular.tint(Color.black.opacity(0.5))`)
+    /// keeps it stable regardless of backdrop, matching how `LiquidComposeButton`
+    /// already anchors its own appearance with an accent tint — but against
+    /// this app's own dark timeline it reads as too heavy/opaque most of the
+    /// time. If your own content skews brighter, swap in a tint here instead.
     private let glass: Glass = .regular
 
     private let tabs: [LiquidTabItem] = [
