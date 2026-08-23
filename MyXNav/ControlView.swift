@@ -31,10 +31,10 @@ struct ControlView: View {
     /// In the same order as `tabs` below: Home, Search, Notifications, Chat, Account.
     private let tabConfigs: [TabConfig] = [
         TabConfig(behavior: .collapsible, showsCompose: true),
-        TabConfig(behavior: .classicStatic),
+        TabConfig(behavior: .static),
         TabConfig(behavior: .hideable),
-        TabConfig(behavior: .hideable, showsCompose: true),
-        TabConfig(behavior: .classic, showsCompose: true)
+        TabConfig(behavior: .hideable),
+        TabConfig(behavior: .hideable, showsCompose: true)
     ]
 
     private var activeConfig: TabConfig {
