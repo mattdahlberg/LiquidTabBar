@@ -15,8 +15,8 @@ struct ControlView: View {
     /// never tied to icon or view" principle); this just picks one for this
     /// screen to showcase at a time, since showing both `navState`-driven
     /// shrinking and `isHidden`-driven sliding at once would look broken.
-    private enum DemoBehavior { case collapsible, hideable }
-    private let activeBehavior: DemoBehavior = .hideable
+    private enum DemoBehavior { case collapsible, hideable, classic }
+    private let activeBehavior: DemoBehavior = .classic
 
     @State private var navState: LiquidNavState = .expanded
     @State private var isBarHidden = false
@@ -114,7 +114,8 @@ struct ControlView: View {
             glass: glass,
             showCompose: selectedTab == 0,
             onCollapsedTap: expandAndReset,
-            isHidden: isBarHidden
+            isHidden: isBarHidden,
+            isClassic: activeBehavior == .classic
         ) {
             // Compose/post action — wire up when the mockup defines the flow.
         }
@@ -143,6 +144,8 @@ struct ControlView: View {
             handleCollapsibleScroll(offsetY: offsetY, delta: delta)
         case .hideable:
             handleHideableScroll(offsetY: offsetY, delta: delta)
+        case .classic:
+            handleClassicScroll(offsetY: offsetY, delta: delta)
         }
     }
 
@@ -267,6 +270,40 @@ struct ControlView: View {
                 isBarHidden = false
                 navState = .expanded
             }
+        }
+    }
+
+    /// `.classic`'s hide/reveal is `.hideable`'s exact mechanism minus the
+    /// shrink phase — the footer never sets `navState`, just slides. A
+    /// full-width bar visibly sliding away is already plainly noticeable on
+    /// its own (unlike the pill's shrink, which needed the two-phase trick
+    /// specifically because it was otherwise imperceptible next to the
+    /// slide), and with no delayed step here, there's nothing for
+    /// `hideSequenceID`/`targetHidden`'s retriggering guard to protect
+    /// against — `isBarHidden` updates synchronously in the same
+    /// `withAnimation` that decides to change it, so gating on it directly
+    /// is safe here in a way it wasn't for the two-phase hide.
+    private func handleClassicScroll(offsetY: CGFloat, delta: CGFloat) {
+        if isBarHidden, delta < 0 {
+            scrollAccumulator = 0
+            withAnimation(hideSlideAnimation) {
+                isBarHidden = false
+            }
+            return
+        }
+
+        if offsetY <= topThreshold {
+            scrollAccumulator = 0
+        } else if delta > 0 {
+            scrollAccumulator += delta
+        } else if delta < -upwardResetThreshold {
+            scrollAccumulator = 0
+        }
+
+        let shouldHide = scrollAccumulator > hideDistance
+        guard shouldHide != isBarHidden else { return }
+        withAnimation(hideSlideAnimation) {
+            isBarHidden = shouldHide
         }
     }
 }
