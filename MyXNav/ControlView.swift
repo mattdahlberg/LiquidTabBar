@@ -83,7 +83,7 @@ struct ControlView: View {
     private func expandAndReset() {
         pendingScrollResync = true
         scrollAccumulator = 0
-        withAnimation(.spring(response: 0.3, dampingFraction: 0.8)) {
+        withAnimation(.spring(response: 0.42, dampingFraction: 0.82)) {
             navState = .expanded
         }
     }
@@ -104,7 +104,7 @@ struct ControlView: View {
         // decisive upward flick before it registers.
         if navState == .collapsed, delta < 0 {
             scrollAccumulator = 0
-            withAnimation(.spring(response: 0.3, dampingFraction: 0.8)) {
+            withAnimation(.spring(response: 0.42, dampingFraction: 0.82)) {
                 navState = .expanded
             }
             return
@@ -128,7 +128,7 @@ struct ControlView: View {
         }
 
         guard newState != navState else { return }
-        withAnimation(.spring(response: 0.3, dampingFraction: 0.8)) {
+        withAnimation(.spring(response: 0.42, dampingFraction: 0.82)) {
             navState = newState
         }
     }

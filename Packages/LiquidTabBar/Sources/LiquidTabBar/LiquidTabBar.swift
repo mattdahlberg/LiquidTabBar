@@ -86,12 +86,13 @@ public struct LiquidTabBar: View {
 
     /// Collapsed state uses equal horizontal/vertical padding so the single
     /// remaining (Home) cell hugs into a square frame instead of a wide rect.
-    /// The 5pt value is chosen so the pre-scale frame (40 + 2*5 = 50) exactly
-    /// matches `LiquidComposeButton`'s own pre-scale diameter (20pt icon + 2*15pt
-    /// padding = 50), so after the shared 0.86 collapse scale both circles land
-    /// on the same 43pt diameter.
-    private var horizontalPadding: CGFloat { state == .collapsed ? 5 : 18 }
-    private var verticalPadding: CGFloat { state == .collapsed ? 5 : 12 }
+    /// The 8pt value is chosen so the pre-scale frame (40 + 2*8 = 56) exactly
+    /// matches `LiquidComposeButton`'s own pre-scale diameter (20pt icon + 2*18pt
+    /// padding = 56), so after the shared 0.86 collapse scale both circles land
+    /// on the same ~48pt diameter — testing a size closer to Apple's HIG
+    /// 44x44pt minimum touch target than the previous 43pt.
+    private var horizontalPadding: CGFloat { state == .collapsed ? 8 : 18 }
+    private var verticalPadding: CGFloat { state == .collapsed ? 8 : 12 }
 
     /// `.concentric` computes each corner's radius relative to the enclosing
     /// container's actual corner curvature (matching how system sheets and
@@ -104,14 +105,22 @@ public struct LiquidTabBar: View {
     /// animating between states. The Liquid Glass material's own corner
     /// rendering doesn't reliably keep pace with `.concentric`'s dynamic,
     /// container-relative radius while the frame itself is also animating.
-    /// `Capsule()`/`Circle()` have no such ambiguity — their radius is purely
-    /// a function of the view's own frame, with no external reference to
-    /// recompute — so both states use one explicitly instead of trusting
-    /// `.concentric` to resolve correctly on its own mid-transition.
-    private var barShape: AnyShape {
-        state == .collapsed
-            ? AnyShape(Circle())
-            : AnyShape(Capsule())
+    ///
+    /// `Capsule()` fixes that — its radius is purely `min(width, height) / 2`,
+    /// no external reference to recompute — and it already resolves to a true
+    /// circle on its own once the frame goes square in the collapsed state,
+    /// so there's no need to switch to a separate `Circle()` there. An
+    /// earlier version *did* switch shapes conditionally (`Capsule()` vs
+    /// `Circle()` via `AnyShape`), which fixed the corner-radius bug but
+    /// introduced a worse one on hardware: the Liquid Glass material appears
+    /// to tear down and rebuild its backing render layer whenever the shape's
+    /// underlying *concrete type* changes, not just its parameters — visible
+    /// as the entire bar fading out and back in partway through the
+    /// collapse animation. Using the same `Capsule()` value in every state
+    /// keeps the shape's type identity constant throughout, so the material
+    /// itself never needs to be recreated.
+    private var barShape: Capsule {
+        Capsule()
     }
 
     /// Every cell (not just the active one) is sized to this — a real tab
@@ -180,12 +189,15 @@ public struct LiquidTabBar: View {
                             // with a scale+fade — but disappearing icons, at
                             // the exact moment compact flips to collapsed,
                             // used to share that same fade-out timing and
-                            // read as a distracting lingering trail. Removal
-                            // gets its own near-zero-duration animation so
-                            // they vanish immediately instead.
+                            // read as a distracting lingering trail. A near-
+                            // instant (0.01s) removal fixed that, but next to
+                            // the bar's own ~0.4s spring reflow it read as an
+                            // abrupt "pop" — a quick eased fade instead lands
+                            // between those two extremes: fast enough to not
+                            // distract, but not a jarring hard cut.
                             .asymmetric(
                                 insertion: .scale(scale: 0.4).combined(with: .opacity),
-                                removal: .opacity.animation(.linear(duration: 0.01))
+                                removal: .opacity.animation(.easeOut(duration: 0.15))
                             )
                         )
                 }
@@ -353,7 +365,7 @@ extension LiquidTabBar {
     /// than a separately hand-picked constant per state.
     static func effectiveCornerRadius(for state: LiquidNavState) -> CGFloat {
         let cellHeight: CGFloat = 40
-        let verticalPadding: CGFloat = state == .collapsed ? 5 : 12
+        let verticalPadding: CGFloat = state == .collapsed ? 8 : 12
         let scale: CGFloat = state == .expanded ? 1 : 0.86
         return (cellHeight + 2 * verticalPadding) / 2 * scale
     }
@@ -379,12 +391,20 @@ public struct LiquidComposeButton: View {
         self.action = action
     }
 
+    /// 15pt at expanded (unchanged — 20 + 2*15 = 50pt) vs 18pt otherwise
+    /// (20 + 2*18 = 56pt, landing on ~48pt after the 0.86 collapse scale,
+    /// matching `LiquidTabBar`'s own collapsed circle). Only the non-expanded
+    /// pre-scale size changes here — the full-size expanded FAB stays exactly
+    /// as it was, since only the collapsed/compact touch-target size was
+    /// ever in question.
+    private var iconPadding: CGFloat { state == .expanded ? 15 : 18 }
+
     public var body: some View {
         Button(action: action) {
             LiquidIconShape(pathData: LiquidTabIcons.plus)
                 .fill(iconTint, style: FillStyle(eoFill: true))
                 .frame(width: 20, height: 20)
-                .padding(15)
+                .padding(iconPadding)
         }
         .buttonStyle(.plain)
         .glassEffect(.regular.tint(accent).interactive(), in: Circle())
