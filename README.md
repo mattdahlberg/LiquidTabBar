@@ -57,6 +57,7 @@ adding the modifier to a view never silently opts it into motion you didn't ask 
 | `.collapsible` | Shrinks as you scroll down — full size → slightly scaled → collapsed to just the active tab's icon in the corner. Tapping that icon expands it again. |
 | `.hideable` | Shrinks, then slides the whole bar off the bottom of the screen. Scrolling up brings it back. |
 | `.classic` | A traditional edge-to-edge footer instead of the floating pill, which slides away on scroll down like `.hideable`. |
+| `.classicStatic` | The same footer, pinned and always visible — the closest thing here to a stock `UITabBar`. |
 
 ```swift
 MyFeed()
@@ -69,7 +70,7 @@ the next.
 
 ### Reporting scroll
 
-Every behavior except `.static` needs your content to report its scroll offset. Use
+The scroll-reactive behaviors need your content to report its scroll offset. Use
 `LiquidScrollView`, a drop-in `ScrollView` replacement, anywhere inside the view:
 
 ```swift
@@ -78,7 +79,7 @@ LiquidScrollView {
 }
 ```
 
-`.static` works with any content at all.
+`.static` and `.classicStatic` work with any content at all.
 
 ## Compose button
 

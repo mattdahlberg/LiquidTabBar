@@ -810,7 +810,7 @@ private struct LiquidTabBarOverlay<Content: View>: View {
         lastScrollOffset = offsetY
 
         switch behavior {
-        case .static:
+        case .static, .classicStatic:
             break
         case .collapsible:
             handleCollapsibleScroll(offsetY: offsetY, delta: delta)
@@ -993,7 +993,10 @@ public extension View {
     /// - Parameters:
     ///   - selection: the index of the active tab, into `items`.
     ///   - items: the tabs to draw — artwork plus any unread indicators.
-    ///   - behavior: how the bar reacts to scrolling. Defaults to `.static`.
+    ///   - behavior: how the bar reacts to scrolling, and whether it draws as
+    ///     the floating pill or the edge-to-edge footer. Defaults to
+    ///     `.static`. Only the scroll-reactive cases need `LiquidScrollView`;
+    ///     `.static` and `.classicStatic` work with any content.
     ///   - tint: the icon color.
     ///   - glass: the system `Glass` configuration (`.regular`/`.clear`,
     ///     `.tint(_:)`, `.interactive()`) applied to the bar's material. Some

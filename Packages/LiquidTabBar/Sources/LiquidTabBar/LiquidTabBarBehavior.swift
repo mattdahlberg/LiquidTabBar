@@ -31,20 +31,24 @@ public enum LiquidTabBarBehavior: String, CaseIterable, Sendable {
     /// off-screen with no resting state left to compare against.
     case hideable
 
-    /// A traditional edge-to-edge fixed footer instead of the floating pill,
-    /// which slides away on scroll down exactly like ``hideable``. Its
-    /// compose button never shrinks, since the footer itself never does.
+    /// A traditional edge-to-edge footer instead of the floating pill, which
+    /// slides away on scroll down like ``hideable``. Use ``classicStatic`` for
+    /// the same footer without the hiding.
     case classic
 
-    /// Whether this behavior renders the edge-to-edge footer instead of the
-    /// floating pill. The bar's *shape* is the only thing this switches;
-    /// hide/reveal is shared with ``hideable``.
-    var usesClassicFooter: Bool { self == .classic }
+    /// The ``classic`` footer with no scroll reactivity at all — the closest
+    /// thing here to a stock `UITabBar`: pinned to the bottom edge, always
+    /// visible. Stands to ``classic`` exactly as ``static`` stands to
+    /// ``hideable``.
+    case classicStatic
 
-    /// Whether the bar shrinks/collapses through ``LiquidNavState``. Only
-    /// ``collapsible`` and ``hideable`` do — ``hideable`` uses `.compact` as
-    /// the first half of its two-phase hide.
-    var usesNavStateShrink: Bool { self == .collapsible || self == .hideable }
+    /// Whether this behavior renders the edge-to-edge footer instead of the
+    /// floating pill. Shape only — whether the bar *hides* is separate, and
+    /// the two footer cases differ on exactly that.
+    var usesClassicFooter: Bool { self == .classic || self == .classicStatic }
+
+    /// Whether the bar ignores scrolling entirely.
+    var isScrollInert: Bool { self == .static || self == .classicStatic }
 }
 
 /// Scroll-distance thresholds shared by every scroll-reactive behavior.
