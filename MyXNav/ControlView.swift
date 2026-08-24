@@ -133,7 +133,7 @@ struct ControlView: View {
 
             switch selectedTab {
             case 0: HomeFeedView()
-            case 1: SearchView()
+            case 1: SearchView(showsSearchField: !isRecordingDemoMedia)
             case 2: NotificationsView()
             case 3: ChatView()
             default: AccountView()
