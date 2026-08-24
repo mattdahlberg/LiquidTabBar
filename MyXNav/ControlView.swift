@@ -28,14 +28,45 @@ struct ControlView: View {
         var showsCompose = false
     }
 
+    /// Temporary wiring for capturing the README's demo GIFs — set back to
+    /// `false` (and restore `tabConfigs` below) once recording is done.
+    ///
+    /// Beyond the tab layout it also holds the unread dot and badges on screen
+    /// permanently. They normally clear about a second after you open a tab,
+    /// which is correct behavior but would wipe them out of every clip.
+    private let isRecordingDemoMedia = true
+
     /// In the same order as `tabs` below: Home, Search, Notifications, Chat, Account.
-    private let tabConfigs: [TabConfig] = [
-        TabConfig(behavior: .collapsible, showsCompose: true),
-        TabConfig(behavior: .static),
-        TabConfig(behavior: .hideable),
-        TabConfig(behavior: .hideable),
-        TabConfig(behavior: .hideable, showsCompose: true)
-    ]
+    ///
+    /// Five tabs can't cover all six combinations at once, so this covers five
+    /// and `static-compose.gif` needs a second pass — flip Search to
+    /// `TabConfig(behavior: .static, showsCompose: true)` for that one.
+    ///
+    /// | Tab | Combination | Records |
+    /// | --- | --- | --- |
+    /// | Home | `.collapsible` + compose | `collapsible-compose.gif` |
+    /// | Search | `.static` | `static.gif` |
+    /// | Notifications | `.hideable` | `hideable.gif` |
+    /// | Chat | `.hideable` + compose | `hideable-compose.gif` |
+    /// | Account | `.collapsible` | `collapsible.gif` |
+    private var tabConfigs: [TabConfig] {
+        guard isRecordingDemoMedia else {
+            return [
+                TabConfig(behavior: .collapsible, showsCompose: true),
+                TabConfig(behavior: .static),
+                TabConfig(behavior: .hideable),
+                TabConfig(behavior: .hideable),
+                TabConfig(behavior: .hideable, showsCompose: true)
+            ]
+        }
+        return [
+            TabConfig(behavior: .collapsible, showsCompose: true),
+            TabConfig(behavior: .static),
+            TabConfig(behavior: .hideable),
+            TabConfig(behavior: .hideable, showsCompose: true),
+            TabConfig(behavior: .collapsible)
+        ]
+    }
 
     private var activeConfig: TabConfig {
         tabConfigs.indices.contains(selectedTab) ? tabConfigs[selectedTab] : TabConfig(behavior: .static)
@@ -136,6 +167,9 @@ struct ControlView: View {
     /// The scale-down-and-vanish is `LiquidTabItem`'s own — flipping these
     /// values is all that's needed, no `withAnimation` here.
     private func markActiveTabSeen() async {
+        // Indicators would otherwise vanish a second into every recording.
+        guard !isRecordingDemoMedia else { return }
+
         try? await Task.sleep(for: .seconds(1))
         guard !Task.isCancelled else { return }
 
