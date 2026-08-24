@@ -22,24 +22,6 @@ public struct LiquidTabBar: View {
     /// there's only ever one cell showing then (the active tab itself), so
     /// any tap on it unambiguously means "take me back to the full bar."
     var onCollapsedTap: (() -> Void)?
-    /// The `.classic` behavior: a plain, edge-to-edge fixed footer instead of
-    /// the floating pill — same icons, same tap-to-select and badges, but a
-    /// full-width `Rectangle()` glass background instead of `Capsule()`, no
-    /// long-press-drag-to-reselect gesture (that geometry assumes fixed-size
-    /// cells at known positions; classic's cells stretch to fill evenly, so
-    /// it isn't a fit here), and no Pill highlight (a plain filled/outline
-    /// icon difference is the traditional look). Sits alongside `state`
-    /// rather than replacing it — `.classic` never uses the compact/collapsed
-    /// shrink, but still needs `state` for badge simplification etc.
-    var isClassic: Bool = false
-    /// The FAB floats independently above this footer (see
-    /// `LiquidTabBarOverlay`'s classic-specific lift) rather than the icon
-    /// row making room for it — evenly-distributed icons shifting over to
-    /// dodge the FAB read as a worse compromise than just separating the
-    /// two vertically. This value only extends the glass *background* down
-    /// to the true bottom edge; the icon row itself still sits above it,
-    /// padded by this same amount so icons clear the home indicator.
-    var classicBottomSafeAreaInset: CGFloat = 0
 
     /// When the current touch-down began — `nil` between touches. Used to
     /// hand-time the "long press" part of `cellDragGesture`.
@@ -96,36 +78,6 @@ public struct LiquidTabBar: View {
         state: LiquidNavState = .expanded,
         onCollapsedTap: (() -> Void)? = nil
     ) {
-        self.init(
-            selection: selection,
-            items: items,
-            tint: tint,
-            glass: glass,
-            activeHighlight: activeHighlight,
-            state: state,
-            onCollapsedTap: onCollapsedTap,
-            isClassic: false,
-            classicBottomSafeAreaInset: 0
-        )
-    }
-
-    /// The classic footer's parameters are overlay plumbing, not a knob worth
-    /// exposing: rendering that footer correctly also depends on the container
-    /// ignoring the bottom safe area and passing the real inset back in, which
-    /// only `LiquidTabBarOverlay` is in a position to do. Kept internal so the
-    /// public initializer stays the pill, and `.classic` is reached the one
-    /// way that actually works — through `behavior:` on the modifier.
-    init(
-        selection: Binding<Int>,
-        items: [LiquidTabItem],
-        tint: Color = .white,
-        glass: Glass = .regular,
-        activeHighlight: Color = Color.white.opacity(0.12),
-        state: LiquidNavState = .expanded,
-        onCollapsedTap: (() -> Void)? = nil,
-        isClassic: Bool,
-        classicBottomSafeAreaInset: CGFloat
-    ) {
         self._selection = selection
         self.items = items
         self.tint = tint
@@ -133,8 +85,6 @@ public struct LiquidTabBar: View {
         self.activeHighlight = activeHighlight
         self.state = state
         self.onCollapsedTap = onCollapsedTap
-        self.isClassic = isClassic
-        self.classicBottomSafeAreaInset = classicBottomSafeAreaInset
         self._committedSelection = State(initialValue: selection.wrappedValue)
     }
 
@@ -236,14 +186,6 @@ public struct LiquidTabBar: View {
     private let barCoordinateSpace = "LiquidTabBar.cells"
 
     public var body: some View {
-        if isClassic {
-            classicBody
-        } else {
-            pillBody
-        }
-    }
-
-    private var pillBody: some View {
         HStack(spacing: cellSpacing) {
             ForEach(Array(items.enumerated()), id: \.offset) { index, item in
                 if index == selection || state != .collapsed {
@@ -274,86 +216,6 @@ public struct LiquidTabBar: View {
         .glassEffect(glass, in: barShape)
         .fixedSize()
         .scaleEffect(isCompact ? 0.86 : 1, anchor: .center)
-    }
-
-    /// Evenly-distributed cells (`.frame(maxWidth: .infinity)` each) across
-    /// the full screen width — the traditional tab-bar layout. Several other
-    /// spacings were tried (a fixed-width/`cellSpacing` version mirroring the
-    /// pill's metrics, a version brought in from the edges by a fixed inset),
-    /// but none of them beat this original, full-width distribution — settled
-    /// back on it after repeated on-device comparisons found nothing better.
-    ///
-    /// The icon row's own frame is untouched by `classicBottomSafeAreaInset`
-    /// — it stays exactly where it always sat, clear of the home indicator
-    /// (an intervening down-nudge was tried and then removed again — the
-    /// original position was correct). The background material instead lives
-    /// on a separately-sized `Rectangle()` placed as a top-aligned
-    /// `.background`, made taller than the icon row by that same inset so it
-    /// overflows downward past it, and stays full-width regardless of the
-    /// icon row's own horizontal inset. A background overflowing its host
-    /// view is pure rendering — SwiftUI doesn't clip or reposition it for
-    /// safe-area reasons the way it would an actual sized frame — so it
-    /// reaches the true bottom edge without needing `.ignoresSafeArea` on
-    /// this view or its container to cooperate (an earlier version relied on
-    /// `.ignoresSafeArea(edges: .bottom)` plus extra padding on the
-    /// foreground frame itself; the overlay's own `.overlay(alignment:
-    /// .bottom)` placement still reserved space for the safe area regardless,
-    /// leaving the same gap it does here without this fix — confirmed by the
-    /// user's on-device screenshot).
-    ///
-    /// Deliberately *not* `.glassEffect` here, unlike every other bar in this
-    /// package — real Liquid Glass's refraction/lensing is driven by surface
-    /// curvature, and this footer is a full-width rectangle with sharp,
-    /// unrounded corners, so it has none to bend light through. On-device
-    /// testing confirmed that reads as flat and washed out, not a rendering
-    /// bug to fix (the pill's `Capsule()` isn't affected — its curvature is
-    /// exactly what makes the effect work there). `.ultraThinMaterial` is the
-    /// same backdrop-blur family iOS tab bars used before Liquid Glass
-    /// existed, gives independent control over the look without fighting a
-    /// refraction model that doesn't suit this shape, and only replaces this
-    /// one `Rectangle()` — `pillBody` still uses real `.glassEffect(glass:in:)`
-    /// unchanged, so `.collapsible`/`.hideable`'s pill is untouched by this.
-    private var classicBody: some View {
-        HStack(spacing: 0) {
-            ForEach(Array(items.enumerated()), id: \.offset) { index, item in
-                classicCell(index: index, item: item)
-                    .frame(maxWidth: .infinity)
-            }
-        }
-        .padding(.vertical, verticalPadding)
-        .frame(maxWidth: .infinity)
-        .background(alignment: .top) {
-            Rectangle()
-                .fill(.ultraThinMaterial)
-                .frame(height: verticalPadding * 2 + cellSize.height + classicBottomSafeAreaInset)
-        }
-    }
-
-    /// A plain tap-to-select cell for `.classic` — no long-press-drag (that
-    /// gesture's geometry assumes fixed-size cells at computed positions;
-    /// classic's cells stretch to fill evenly, so it isn't a fit here), no
-    /// Pill highlight (a plain filled/outline icon difference is the
-    /// traditional look).
-    private func classicCell(index: Int, item: LiquidTabItem) -> some View {
-        let isActive = selection == index
-        return Button {
-            withAnimation(.spring(response: 0.18, dampingFraction: 0.82)) {
-                selection = index
-                committedSelection = index
-            }
-        } label: {
-            LiquidIconView(
-                item: item,
-                isActive: isActive,
-                isVisuallySelected: isActive,
-                tint: tint,
-                useCompactBadge: false
-            )
-                .frame(height: cellSize.height)
-                .frame(maxWidth: .infinity)
-                .contentShape(Rectangle())
-        }
-        .buttonStyle(.plain)
     }
 
     /// The single free-floating Pill, positioned by `.position` rather than
@@ -585,11 +447,11 @@ private struct LiquidTabBarOverlay<Content: View>: View {
     var onCompose: (() -> Void)?
 
     /// How much of the bar is showing. Only `.collapsible` and `.hideable`
-    /// ever move it off `.expanded` — `.static` and `.classic` never shrink.
+    /// ever move it off `.expanded` — `.static` never shrinks.
     @State private var navState: LiquidNavState = .expanded
 
-    /// Drives `.hideable`/`.classic`'s slide off/on-screen. The shrink that
-    /// happens alongside it under `.hideable` isn't a separate mechanism —
+    /// Drives `.hideable`'s slide off/on-screen. The shrink that
+    /// happens alongside it isn't a separate mechanism —
     /// it comes from also setting `navState = .compact` while hiding, reusing
     /// the bar's own existing, already-proven 0.86 shrink (the same one
     /// `.collapsible` uses) rather than a second, parallel scale system. An
@@ -621,11 +483,9 @@ private struct LiquidTabBarOverlay<Content: View>: View {
     private let transitionAnimation = Animation.spring(response: 0.42, dampingFraction: 0.82)
 
     /// Just the slide itself, deliberately slower than `transitionAnimation` —
-    /// a full-width bar traveling off-screen at the shared timing reads as too
-    /// abrupt, while the shrink and reveal are fine at it.
+    /// the bar traveling off-screen at the shared timing reads as too abrupt,
+    /// while the shrink and reveal are fine at it.
     private let slideAnimation = Animation.spring(response: 0.6, dampingFraction: 0.82)
-
-    private var isClassic: Bool { behavior.usesClassicFooter }
 
     /// Comfortably larger than any realistic bar height + edge margin +
     /// bottom safe area combined, so it's guaranteed to clear the screen
@@ -656,40 +516,19 @@ private struct LiquidTabBarOverlay<Content: View>: View {
     /// bar; not needed once the bar has collapsed down to its own corner.
     private let composeFloatingLift: CGFloat = 80
 
-    /// `.classic`'s footer is both full-width *and* taller than the pill (its
-    /// glass now extends all the way through the bottom safe area, matching a
-    /// real system tab bar's ~83pt total height on Home-Indicator devices —
-    /// 49pt content + 34pt safe area), so the pill's 80pt lift left the FAB
-    /// only a couple points above the icon row — enough to visually overlap
-    /// the last (Account) icon. Rejected fix: shifting the icons over to make
-    /// room — the user was explicit that's a bad look for evenly-distributed
-    /// tab items. This larger, classic-only lift instead gives the FAB real
-    /// clearance above the row while leaving icon layout untouched.
-    private let classicComposeLift: CGFloat = 100
-
     /// The FAB's one consistent response to *either* behavior shrinking or
     /// hiding the bar: scale down and settle into the bottom-trailing
     /// corner — never off-screen with the bar itself, even under
     /// `.hideable`. `isHidden` is treated the same as `navState == .collapsed`
-    /// for exactly this reason. `.classic` opts out entirely — its FAB stays
-    /// full size always, since `.classic` never shrinks its own bar either;
-    /// a scale-down here would be the one element on this footer that still
-    /// visually "collapses," which reads as inconsistent with a fixed footer.
-    private var composeIsCompact: Bool {
-        guard !isClassic else { return false }
-        return navState != .expanded || isHidden
-    }
+    /// for exactly this reason.
+    private var composeIsCompact: Bool { navState != .expanded || isHidden }
+
     private var composeEdgeMargin: CGFloat {
-        // The `.collapsed`-derived margin is calibrated for the shrunk
-        // circle's smaller radius staying concentric with the screen corner
-        // — not meaningful for `.classic`'s FAB, which never shrinks, so it
-        // always uses the same expanded margin regardless of `isHidden`.
-        guard !isClassic else { return edgeMargin(for: .expanded) }
-        return edgeMargin(for: isHidden ? .collapsed : navState)
+        edgeMargin(for: isHidden ? .collapsed : navState)
     }
+
     private var composeBottomLift: CGFloat {
-        guard navState != .collapsed, !isHidden else { return 0 }
-        return isClassic ? classicComposeLift : composeFloatingLift
+        (navState == .collapsed || isHidden) ? 0 : composeFloatingLift
     }
 
     /// The real bottom safe-area inset, read directly from the key window.
@@ -735,36 +574,23 @@ private struct LiquidTabBarOverlay<Content: View>: View {
                 resetBarState()
             }
             .overlay(alignment: .bottom) {
-                if isClassic {
+                HStack(spacing: 0) {
+                    if navState != .collapsed {
+                        Spacer(minLength: 0)
+                    }
                     LiquidTabBar(
                         selection: $selection,
                         items: items,
                         tint: tint,
                         glass: glass,
                         state: navState,
-                        isClassic: true,
-                        classicBottomSafeAreaInset: bottomInset
+                        onCollapsedTap: expandAndReset
                     )
-                    .offset(y: isHidden ? hiddenOffset : 0)
-                } else {
-                    HStack(spacing: 0) {
-                        if navState != .collapsed {
-                            Spacer(minLength: 0)
-                        }
-                        LiquidTabBar(
-                            selection: $selection,
-                            items: items,
-                            tint: tint,
-                            glass: glass,
-                            state: navState,
-                            onCollapsedTap: expandAndReset
-                        )
-                        Spacer(minLength: 0)
-                    }
-                    .padding(.horizontal, edgeMargin(for: navState))
-                    .padding(.bottom, edgeMargin(for: navState) - bottomInset)
-                    .offset(y: isHidden ? hiddenOffset : 0)
+                    Spacer(minLength: 0)
                 }
+                .padding(.horizontal, edgeMargin(for: navState))
+                .padding(.bottom, edgeMargin(for: navState) - bottomInset)
+                .offset(y: isHidden ? hiddenOffset : 0)
             }
             .overlay(alignment: .bottomTrailing) {
                 if showsCompose, let onCompose {
@@ -821,14 +647,12 @@ private struct LiquidTabBarOverlay<Content: View>: View {
         lastScrollOffset = offsetY
 
         switch behavior {
-        case .static, .classicStatic:
+        case .static:
             break
         case .collapsible:
             handleCollapsibleScroll(offsetY: offsetY, delta: delta)
         case .hideable:
             handleHideableScroll(offsetY: offsetY, delta: delta)
-        case .classic:
-            handleClassicScroll(offsetY: offsetY, delta: delta)
         }
     }
 
@@ -945,31 +769,6 @@ private struct LiquidTabBarOverlay<Content: View>: View {
         }
     }
 
-    /// `.hideable`'s mechanism minus the shrink phase — the footer never
-    /// touches `navState`, it just slides. A full-width bar sliding away is
-    /// plainly visible on its own, so the two-phase trick isn't needed; and
-    /// with no delayed step there's nothing for `targetHidden`'s retriggering
-    /// guard to protect against, since `isHidden` updates synchronously in the
-    /// same transaction that decides to change it.
-    private func handleClassicScroll(offsetY: CGFloat, delta: CGFloat) {
-        if isHidden {
-            guard shouldReveal(delta: delta) else { return }
-            scrollAccumulator = 0
-            revealAccumulator = 0
-            withAnimation(slideAnimation) {
-                isHidden = false
-            }
-            return
-        }
-
-        accumulate(offsetY: offsetY, delta: delta)
-
-        guard scrollAccumulator > LiquidScrollThresholds.hide else { return }
-        revealAccumulator = 0
-        withAnimation(slideAnimation) {
-            isHidden = true
-        }
-    }
 }
 
 public extension View {
@@ -1004,10 +803,9 @@ public extension View {
     /// - Parameters:
     ///   - selection: the index of the active tab, into `items`.
     ///   - items: the tabs to draw — artwork plus any unread indicators.
-    ///   - behavior: how the bar reacts to scrolling, and whether it draws as
-    ///     the floating pill or the edge-to-edge footer. Defaults to
-    ///     `.static`. Only the scroll-reactive cases need `LiquidScrollView`;
-    ///     `.static` and `.classicStatic` work with any content.
+    ///   - behavior: how the bar reacts to scrolling. Defaults to `.static`.
+    ///     Only the scroll-reactive cases need `LiquidScrollView`; `.static`
+    ///     works with any content.
     ///   - tint: the icon color.
     ///   - glass: the system `Glass` configuration (`.regular`/`.clear`,
     ///     `.tint(_:)`, `.interactive()`) applied to the bar's material. Some

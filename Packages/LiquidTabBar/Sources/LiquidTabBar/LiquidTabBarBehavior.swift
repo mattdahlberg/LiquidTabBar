@@ -30,25 +30,6 @@ public enum LiquidTabBarBehavior: String, CaseIterable, Sendable {
     /// a simultaneous shrink+slide is imperceptible, since the bar ends up
     /// off-screen with no resting state left to compare against.
     case hideable
-
-    /// A traditional edge-to-edge footer instead of the floating pill, which
-    /// slides away on scroll down like ``hideable``. Use ``classicStatic`` for
-    /// the same footer without the hiding.
-    case classic
-
-    /// The ``classic`` footer with no scroll reactivity at all — the closest
-    /// thing here to a stock `UITabBar`: pinned to the bottom edge, always
-    /// visible. Stands to ``classic`` exactly as ``static`` stands to
-    /// ``hideable``.
-    case classicStatic
-
-    /// Whether this behavior renders the edge-to-edge footer instead of the
-    /// floating pill. Shape only — whether the bar *hides* is separate, and
-    /// the two footer cases differ on exactly that.
-    var usesClassicFooter: Bool { self == .classic || self == .classicStatic }
-
-    /// Whether the bar ignores scrolling entirely.
-    var isScrollInert: Bool { self == .static || self == .classicStatic }
 }
 
 /// Scroll-distance thresholds shared by every scroll-reactive behavior.
@@ -75,7 +56,7 @@ enum LiquidScrollThresholds {
     /// window to live in, rather than flashing past on the way to collapsed.
     static let collapse: CGFloat = 220
 
-    /// Downward distance before `.hideable`/`.classic` slide the bar away.
+    /// Downward distance before `.hideable` slides the bar away.
     /// A single moderate threshold is enough — unlike `.collapsible` there's
     /// no intermediate state to dwell in.
     static let hide: CGFloat = 80

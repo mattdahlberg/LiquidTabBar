@@ -4,8 +4,11 @@ A floating tab bar for SwiftUI, modeled on X's navigation and built on Apple's r
 Liquid Glass material (`.glassEffect`). Vector icons render straight from SVG path data, so
 you can drop in your own artwork without shipping image assets.
 
-Four scroll behaviors, chosen per view. Nothing is inferred from a tab's index, icon, or
+Three scroll behaviors, chosen per view. Nothing is inferred from a tab's index, icon, or
 view — you pick what each screen does.
+
+The point is that navigation doesn't have to be the stock `TabView`. Look, feel, and
+interaction are all yours to design — this is one worked example of doing that on iOS 26.
 
 Built as a standalone Swift Package (`LiquidTabBar`) with a demo app on top showing it over
 a skeleton/wireframe timeline feed.
@@ -56,8 +59,6 @@ adding the modifier to a view never silently opts it into motion you didn't ask 
 | `.static` | Never reacts to scrolling. The default. |
 | `.collapsible` | Shrinks as you scroll down — full size → slightly scaled → collapsed to just the active tab's icon in the corner. Tapping that icon expands it again. |
 | `.hideable` | Shrinks, then slides the whole bar off the bottom of the screen. Scrolling up brings it back. |
-| `.classic` | A traditional edge-to-edge footer instead of the floating pill, which slides away on scroll down like `.hideable`. |
-| `.classicStatic` | The same footer, pinned and always visible — the closest thing here to a stock `UITabBar`. |
 
 ```swift
 MyFeed()
@@ -79,7 +80,7 @@ LiquidScrollView {
 }
 ```
 
-`.static` and `.classicStatic` work with any content at all.
+`.static` works with any content at all.
 
 ### Keyboard
 
@@ -177,8 +178,8 @@ backdrop-adaptive, and over bright content it can shift enough to wash out light
 ## Running the demo
 
 Open `MyXNav.xcodeproj` in Xcode and run the `MyXNav` scheme on an iOS 26+ simulator or
-device. The demo wires each of its five tabs to a different behavior and compose-button
-setting, so all four behaviors are reachable in one run.
+device. The demo wires its five tabs to different behaviors and compose-button settings, so
+all three behaviors are reachable in one run.
 
 ## License
 
