@@ -1,5 +1,8 @@
 # LiquidTabBar
 
+![A floating Liquid Glass tab bar over a dark feed, with Home selected, unread badges on the
+Notifications and Chat tabs, and a blue compose button above it](docs/media/LiquidTabBar.png)
+
 A floating tab bar for SwiftUI, modeled on X's navigation and built on Apple's real system
 Liquid Glass material (`.glassEffect`). Vector icons render straight from SVG path data, so
 you can drop in your own artwork without shipping image assets.
