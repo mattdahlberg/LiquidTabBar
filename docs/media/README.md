@@ -5,8 +5,8 @@ this folder** — this file is just notes. The table finds them by exact filenam
 
 | File | Should show |
 | --- | --- |
-| `static.gif` | Bar never moves while scrolling |
-| `static-compose.gif` | Same, with the compose button present |
+| `static.gif` | Content scrolling past a bar that doesn't move, then a tap on another tab |
+| `static-compose.gif` | Same, with the compose button present and equally fixed |
 | `collapsible.gif` | Bar shrinks, then collapses to a single corner icon; tap it to expand |
 | `collapsible-compose.gif` | Same, plus the compose button shrinking into its corner |
 | `hideable.gif` | Bar shrinks, then slides off-screen; scroll up to bring it back |
@@ -15,6 +15,15 @@ this folder** — this file is just notes. The table finds them by exact filenam
 Each one should show the same short interaction so the six read as a set: scroll down far
 enough for the behavior to trigger, pause, then scroll back up. Five to eight seconds is
 plenty.
+
+**All six are GIFs, including the static pair.** A still frame can show what a fixed bar
+looks like but not that it *is* fixed — the scrolling content behind it is the only thing
+that proves the bar is holding position rather than simply being a screenshot. Ending the
+static clips with a tab tap also shows off the pill slide, icon fill, and bounce, which the
+scroll-reactive clips don't display as clearly.
+
+Make sure the moving content is unmistakable in those two — scroll far enough that images and
+rows visibly travel past, not just a few points of drift.
 
 ## Recording and converting
 
