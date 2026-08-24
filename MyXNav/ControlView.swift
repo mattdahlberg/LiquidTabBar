@@ -36,19 +36,22 @@ struct ControlView: View {
     /// which is correct behavior but would wipe them out of every clip.
     private let isRecordingDemoMedia = true
 
+    /// Six combinations don't fit across five tabs, so recording takes two
+    /// passes. Set this to `true` for the second one: Search gains a compose
+    /// button, which is the only combination pass one can't show.
+    ///
+    /// Ignored unless `isRecordingDemoMedia` is also `true`.
+    private let isSecondRecordingPass = true
+
     /// In the same order as `tabs` below: Home, Search, Notifications, Chat, Account.
     ///
-    /// Five tabs can't cover all six combinations at once, so this covers five
-    /// and `static-compose.gif` needs a second pass — flip Search to
-    /// `TabConfig(behavior: .static, showsCompose: true)` for that one.
-    ///
-    /// | Tab | Combination | Records |
+    /// | Tab | Pass 1 → records | Pass 2 → records |
     /// | --- | --- | --- |
-    /// | Home | `.collapsible` + compose | `collapsible-compose.gif` |
-    /// | Search | `.static` | `static.gif` |
-    /// | Notifications | `.hideable` | `hideable.gif` |
-    /// | Chat | `.hideable` + compose | `hideable-compose.gif` |
-    /// | Account | `.collapsible` | `collapsible.gif` |
+    /// | Home | `.collapsible` + compose → `collapsible-compose.gif` | unchanged |
+    /// | Search | `.static` → `static.gif` | `.static` + compose → `static-compose.gif` |
+    /// | Notifications | `.hideable` → `hideable.gif` | unchanged |
+    /// | Chat | `.hideable` + compose → `hideable-compose.gif` | unchanged |
+    /// | Account | `.collapsible` → `collapsible.gif` | unchanged |
     private var tabConfigs: [TabConfig] {
         guard isRecordingDemoMedia else {
             return [
@@ -61,7 +64,7 @@ struct ControlView: View {
         }
         return [
             TabConfig(behavior: .collapsible, showsCompose: true),
-            TabConfig(behavior: .static),
+            TabConfig(behavior: .static, showsCompose: isSecondRecordingPass),
             TabConfig(behavior: .hideable),
             TabConfig(behavior: .hideable, showsCompose: true),
             TabConfig(behavior: .collapsible)

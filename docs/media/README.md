@@ -42,9 +42,31 @@ ffmpeg -i recording.mov \
 Adjust `ih*0.4` (how much height to keep) and `ih*0.6` (where the crop starts from the top)
 if the bar sits differently in your recording.
 
-Aim for **under ~3 MB each**. Uncropped full-resolution GIFs routinely hit 20–50 MB, which
-bloats the repository permanently — git keeps every version of a binary file forever — and
-loads slowly for anyone reading the README.
+## Compressing an existing GIF
+
+If you already have a large GIF (a phone screen recording exported straight to GIF lands
+around 10–30 MB), this shrinks it by roughly 15× with no visible loss at the size the README
+displays:
+
+```bash
+ffmpeg -i big.gif \
+  -vf "fps=14,scale=480:-1:flags=lanczos,split[a][b];[a]palettegen=max_colors=128[p];[b][p]paletteuse=dither=bayer:bayer_scale=3" \
+  -loop 0 small.gif
+```
+
+**Write the output to a different folder than the input.** macOS filesystems are
+case-insensitive, so `static.GIF` and `static.gif` are the same file — converting one to the
+other in place makes ffmpeg overwrite its own input mid-read and destroys the file.
+
+Aim for **under ~3 MB each**. Git keeps every version of a binary forever, so an oversized
+GIF committed once bloats the repository permanently even if you replace it later. The
+current set totals about 7 MB at 480×270.
+
+## Filenames are case-sensitive on GitHub
+
+The table references lowercase `.gif`. macOS won't care if a file is named `.GIF`, so a
+mismatch looks fine locally and then renders as a broken image once pushed. Keep them
+lowercase.
 
 Keep all six at the same dimensions and roughly the same length; the table renders them at
 240px wide.
