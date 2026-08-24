@@ -81,6 +81,13 @@ LiquidScrollView {
 
 `.static` and `.classicStatic` work with any content at all.
 
+### Keyboard
+
+The bar stays pinned to the bottom edge when a keyboard appears, and the keyboard covers it —
+matching `TabView`/`UITabBar`, and applying to every behavior. It won't ride up and sit on top
+of the keyboard, which is what SwiftUI's default keyboard avoidance would otherwise do to a
+bottom-aligned overlay.
+
 ## Compose button
 
 Pass an `onCompose` action to get the floating compose button. Omit it and there's no

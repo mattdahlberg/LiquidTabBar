@@ -774,6 +774,17 @@ private struct LiquidTabBarOverlay<Content: View>: View {
                         .transition(.scale(scale: 0.4).combined(with: .opacity))
                 }
             }
+            // A software keyboard extends the bottom safe area, and both
+            // overlays above are bottom-aligned, so by default they ride up and
+            // sit wedged on top of the keyboard — which reads as a layout bug
+            // rather than a design choice. Opting out keeps the bar and compose
+            // button pinned to the true bottom edge and lets the keyboard slide
+            // over them, matching what `TabView`/`UITabBar` do natively.
+            //
+            // Scoped to `.keyboard` only: the bar still respects the *device's*
+            // bottom safe area (the home indicator), which it positions against
+            // via `bottomInset`.
+            .ignoresSafeArea(.keyboard, edges: .bottom)
             .animation(.spring(response: 0.4, dampingFraction: 0.8), value: showsCompose)
     }
 
