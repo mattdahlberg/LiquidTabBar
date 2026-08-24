@@ -49,6 +49,27 @@ struct RootView: View {
 That gives you a `.static` bar — it renders, it responds to taps, and it never moves on its
 own. Everything past that is opt-in.
 
+## Every combination
+
+Only two things ever change between one bar and another:
+
+1. **`behavior:`** — how it reacts to scrolling (`.static`, `.collapsible`, `.hideable`)
+2. **`onCompose:`** — include this line to get the floating compose button, leave it out for no button
+
+Everything else stays exactly as written above. Six combinations in total:
+
+| | Code | Preview |
+| --- | --- | --- |
+| **Static**<br>Never moves | <pre>.liquidTabBar(<br>&nbsp;&nbsp;selection: $selectedTab,<br>&nbsp;&nbsp;items: tabs<br>)</pre> | <img src="docs/media/static.gif" width="240" alt="Static tab bar"> |
+| **Static + compose** | <pre>.liquidTabBar(<br>&nbsp;&nbsp;selection: $selectedTab,<br>&nbsp;&nbsp;items: tabs,<br>&nbsp;&nbsp;onCompose: { compose() }<br>)</pre> | <img src="docs/media/static-compose.gif" width="240" alt="Static tab bar with compose button"> |
+| **Collapsible**<br>Shrinks, then collapses to one icon | <pre>.liquidTabBar(<br>&nbsp;&nbsp;selection: $selectedTab,<br>&nbsp;&nbsp;items: tabs,<br>&nbsp;&nbsp;behavior: .collapsible<br>)</pre> | <img src="docs/media/collapsible.gif" width="240" alt="Collapsible tab bar"> |
+| **Collapsible + compose** | <pre>.liquidTabBar(<br>&nbsp;&nbsp;selection: $selectedTab,<br>&nbsp;&nbsp;items: tabs,<br>&nbsp;&nbsp;behavior: .collapsible,<br>&nbsp;&nbsp;onCompose: { compose() }<br>)</pre> | <img src="docs/media/collapsible-compose.gif" width="240" alt="Collapsible tab bar with compose button"> |
+| **Hideable**<br>Shrinks, then slides away | <pre>.liquidTabBar(<br>&nbsp;&nbsp;selection: $selectedTab,<br>&nbsp;&nbsp;items: tabs,<br>&nbsp;&nbsp;behavior: .hideable<br>)</pre> | <img src="docs/media/hideable.gif" width="240" alt="Hideable tab bar"> |
+| **Hideable + compose** | <pre>.liquidTabBar(<br>&nbsp;&nbsp;selection: $selectedTab,<br>&nbsp;&nbsp;items: tabs,<br>&nbsp;&nbsp;behavior: .hideable,<br>&nbsp;&nbsp;onCompose: { compose() }<br>)</pre> | <img src="docs/media/hideable-compose.gif" width="240" alt="Hideable tab bar with compose button"> |
+
+The two scroll-reactive behaviors need your content to report its scroll position — see
+[Reporting scroll](#reporting-scroll) below. `.static` works with any content.
+
 ## Behaviors
 
 Pass `behavior:` to change how the bar reacts to scrolling. It defaults to `.static`, so
